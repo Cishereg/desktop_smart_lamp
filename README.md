@@ -165,12 +165,29 @@ This project uses a cantilever bracket with a 1/4 screw paired with an aluminum 
 #### Screws
 - Wireless Control Version
 
-| Location      | Model      | Type   | Screw Head Type | Quantity |\n|---------|---------|------|-------|----|\n| End cap to light tube connection | M2.6*20 | Self-tapping screw | Hex socket   | 4  |\n| End cap top-bottom connection  | M2*12   | Regular screw | Hex socket   | 2  |\n| End cap top-bottom connection  | M2      | Nut   | \     | 2  |\n| Controller     | M2*12   | Self-tapping screw | Hex socket   | 5  |\n| Light tube to L-bracket connection | M6*6    | Regular screw | Hex socket   | 2  |\n| Light tube to L-bracket connection | M6*10*2 | Square nut | \     | 2  |\n| L-bracket to bracket connection | 1/4-20 thread | Anti-slip nut | \     | 1  |\n| L-bracket to bracket connection | M6*10*2 | Washer   | \     | 1  |
+| Location      | Model      | Type   | Screw Head Type | Quantity |
+|---------|---------|------|-------|----|
+| End cap to light tube connection | M2.6*20 | Self-tapping screw | Hex socket   | 4  |
+| End cap top-bottom connection  | M2*12   | Regular screw | Hex socket   | 2  |
+| End cap top-bottom connection  | M2      | Nut   | \     | 2  |
+| Controller     | M2*12   | Self-tapping screw | Hex socket   | 5  |
+| Light tube to L-bracket connection | M6*6    | Regular screw | Hex socket   | 2  |
+| Light tube to L-bracket connection | M6*10*2 | Square nut | \     | 2  |
+| L-bracket to bracket connection | 1/4-20 thread | Anti-slip nut | \     | 1  |
+| L-bracket to bracket connection | M6*10*2 | Washer   | \     | 1  |
 
 - Sliding Control Version
 
 | Location       | Model      | Type   | Screw Head Type | Quantity |
-|----------|---------|------|-------|----|\n| End cap to light tube connection  | M2.6*20 | Self-tapping screw | Hex socket   | 4  |\n| End cap to controller connection | M2*25   | Regular screw | Hex socket   | 2  |\n| End cap top-bottom connection   | M2      | Nut   | \     | 2  |\n| Controller to light tube connection | M2*18   | Self-tapping screw | Hex socket   | 2  |\n| Light tube to L-bracket connection | M6*6    | Regular screw | Hex socket   | 2  |\n| Light tube to L-bracket connection | M6*10*2 | Square nut | \     | 2  |\n| L-bracket to bracket connection | 1/4-20 thread | Anti-slip nut | \     | 1  |\n| L-bracket to bracket connection | M6*10*2 | Washer   | \     | 1  |
+|----------|---------|------|-------|----|
+| End cap to light tube connection  | M2.6*20 | Self-tapping screw | Hex socket   | 4  |
+| End cap to controller connection | M2*25   | Regular screw | Hex socket   | 2  |
+| End cap top-bottom connection   | M2      | Nut   | \     | 2  |
+| Controller to light tube connection | M2*18   | Self-tapping screw | Hex socket   | 2  |
+| Light tube to L-bracket connection | M6*6    | Regular screw | Hex socket   | 2  |
+| Light tube to L-bracket connection | M6*10*2 | Square nut | \     | 2  |
+| L-bracket to bracket connection | 1/4-20 thread | Anti-slip nut | \     | 1  |
+| L-bracket to bracket connection | M6*10*2 | Washer   | \     | 1  |
 
 
 #### Others
