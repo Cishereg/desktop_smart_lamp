@@ -29,7 +29,7 @@
 //Select the scheme using which you want to provision
 typedef enum {
   NETWORK_PROV_SCHEME_SOFTAP,
-#if CONFIG_BLUEDROID_ENABLED
+#if (defined(CONFIG_BLUEDROID_ENABLED) || defined(CONFIG_NIMBLE_ENABLED)) && __has_include("esp_bt.h")
   NETWORK_PROV_SCHEME_BLE,
 #endif
   NETWORK_PROV_SCHEME_MAX
@@ -37,13 +37,23 @@ typedef enum {
 
 typedef enum {
   NETWORK_PROV_SCHEME_HANDLER_NONE,
-#if CONFIG_BLUEDROID_ENABLED
+#if (defined(CONFIG_BLUEDROID_ENABLED) || defined(CONFIG_NIMBLE_ENABLED)) && __has_include("esp_bt.h")
   NETWORK_PROV_SCHEME_HANDLER_FREE_BTDM,
   NETWORK_PROV_SCHEME_HANDLER_FREE_BLE,
   NETWORK_PROV_SCHEME_HANDLER_FREE_BT,
 #endif
   NETWORK_PROV_SCHEME_HANDLER_MAX
 } scheme_handler_t;
+
+#if defined(CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_0)
+#define NETWORK_PROV_SECURITY NETWORK_PROV_SECURITY_0
+#elif defined(CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1)
+#define NETWORK_PROV_SECURITY NETWORK_PROV_SECURITY_1
+#elif defined(CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_2)
+#define NETWORK_PROV_SECURITY NETWORK_PROV_SECURITY_2
+#else
+#define NETWORK_PROV_SECURITY 0
+#endif
 
 //Provisioning class
 class WiFiProvClass {
@@ -57,7 +67,7 @@ public:
   );
   void beginProvision(
     prov_scheme_t prov_scheme = NETWORK_PROV_SCHEME_SOFTAP, scheme_handler_t scheme_handler = NETWORK_PROV_SCHEME_HANDLER_NONE,
-    network_prov_security_t security = NETWORK_PROV_SECURITY_1, const char *pop = "abcd1234", const char *service_name = NULL, const char *service_key = NULL,
+    network_prov_security_t security = NETWORK_PROV_SECURITY, const char *pop = "abcd1234", const char *service_name = NULL, const char *service_key = NULL,
     uint8_t *uuid = NULL, bool reset_provisioned = false
   );
   void endProvision();
@@ -65,6 +75,8 @@ public:
   void printQR(const char *name, const char *pop, const char *transport, Print &out = Serial);
 };
 
+#if !defined(NO_GLOBAL_INSTANCES) && !defined(NO_GLOBAL_WIFIPROV)
 extern WiFiProvClass WiFiProv;
+#endif
 
 #endif /* SOC_WIFI_SUPPORTED */

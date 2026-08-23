@@ -63,7 +63,8 @@ static bool add_peer(const uint8_t *mac_addr, uint8_t channel) {
 /**
  * @brief 发送回调
  */
-void espnow_ctrl_on_data_sent(const uint8_t *mac_addr, esp_now_send_status_t status) {
+void espnow_ctrl_on_data_sent(const esp_now_send_info_t *tx_info, esp_now_send_status_t status) {
+    const uint8_t *mac_addr = tx_info ? tx_info->des_addr : nullptr;
     if (status == ESP_NOW_SEND_SUCCESS) {
         LOG_D("Send OK to ");
         print_mac(mac_addr);
@@ -78,10 +79,12 @@ void espnow_ctrl_on_data_sent(const uint8_t *mac_addr, esp_now_send_status_t sta
 /**
  * @brief 接收回调
  */
-void espnow_ctrl_on_data_recv(const uint8_t *mac_addr, const uint8_t *data, int len) {
-    if (data == NULL || len < 1) {
+void espnow_ctrl_on_data_recv(const esp_now_recv_info_t *recv_info, const uint8_t *data, int len) {
+    if (recv_info == nullptr || data == NULL || len < 1) {
         return;
     }
+
+    const uint8_t *mac_addr = recv_info->src_addr;
 
     uint8_t msg_type = data[0];
 
@@ -177,7 +180,7 @@ bool espnow_ctrl_init(void) {
 
     // 注册回调
     esp_now_register_send_cb(espnow_ctrl_on_data_sent);
-    esp_now_register_recv_cb(esp_now_recv_cb_t(espnow_ctrl_on_data_recv));
+    esp_now_register_recv_cb(espnow_ctrl_on_data_recv);
 
     // 初始化上下文
     g_espnow_ctx.state = PAIRING_STATE_INIT;

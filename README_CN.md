@@ -44,6 +44,7 @@
 
 - [重点提示](#重点提示)
 - [下载步骤](#下载步骤)
+- [烧录教程](#烧录教程)
 - [文件目录说明](#文件目录说明)
 - [使用的框架](#使用的框架)
 - [依赖库](#依赖库)
@@ -70,9 +71,23 @@
 4. ~~HomeAssistant接入~~ 太监，没需求，不想搞了
 
 ### 下载步骤 
-1. 下载 ``Code\Lamp_Driver\Lamp_Driver.bin``   
-2. 下载 ``Code\rotary_controller\rotary_controller.bin``  
-3. 使用``idf.py flash``工具直接烧录至对应的板子即可，做了自动配对，首次使用可能需要先手动配对一次，手动配对操作见**交互操作部分**  
+1. 下载驱动板固件 ``Code\Lamp_Driver\Lamp_Driver_full.bin``
+2. 下载控制板固件 ``Code\rotary_controller\rotary_controller_full.bin``
+3. 两个文件均为已合并的完整固件，分别写入对应板子即可；首次使用可能需要先手动配对一次，手动配对操作见**交互操作部分**
+
+### 烧录教程
+
+本项目使用ESP32-C2模组，合并固件已包含bootloader、分区表和应用程序。请勿将驱动板与控制板的固件交叉烧录，也无需再单独烧录分区表。
+
+1. 将对应板子连接至电脑，并使ESP32-C2进入下载模式。通常需要按住 ``BOOT`` 键后点击 ``EN/RST`` 复位键；不同USB转串口板的操作可能略有差异。
+2. 使用 [Espressif esptool 官方工具](https://docs.espressif.com/projects/esptool/en/latest/esp32c2/installation.html) 烧录。将 ``COM3`` 替换为实际串口号，驱动板和控制板分别使用对应的 ``*_full.bin`` 文件：
+
+```bash
+esptool.py --chip esp32c2 --port COM3 --baud 460800 write_flash --flash_mode dio --flash_freq 60m --flash_size 2MB 0x0 Lamp_Driver_full.bin
+```
+
+3. 若使用 Espressif Flash Download Tool，芯片选择 ``ESP32-C2``，添加对应的 ``*_full.bin`` 文件并将地址设置为 ``0x0``；Flash 参数设置为 ``DIO / 60 MHz / 2 MB``。
+4. 烧录完成后复位板子即可运行。完整固件会覆盖设备原有的NVS配置，重新烧录后如无法自动配对，可按**交互操作部分**重新配对。
 
 ### 交互操作
 - **顺时针/逆时针 旋转编码器：** 调亮/调暗 灯光  
@@ -273,6 +288,4 @@ Bilibili:@AXin实验室 小红书:@AXin实验室  闲鱼:@AXin实验室
 [license-url]: https://github.com/grant-Gan/desktop_smart_lamp/blob/master/LICENSE.txt
 [bilibili-shield]: https://img.shields.io/badge/关注我-FB7299?logo=bilibili&logoColor=white
 [bilibili-url]: https://www.bilibili.com/video/BV1rygnzuE4w
-
-
 

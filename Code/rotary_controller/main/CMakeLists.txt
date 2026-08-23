@@ -9,5 +9,7 @@ idf_component_register(
     REQUIRES
         nvs_flash
         driver
-        components
+        esp_wifi
+        button2_idf
+        rotary_encoder_idf
 )

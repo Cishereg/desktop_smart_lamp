@@ -9,8 +9,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-
-#define NULL ((void *)0)
+#include <stddef.h>
 
 // ==================== 设备标识 ====================
 #define DEVICE_ID_CONTROLLER  1   // 控制器设备ID

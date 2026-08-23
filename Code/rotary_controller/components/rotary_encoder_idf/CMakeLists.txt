@@ -1,0 +1,9 @@
+idf_component_register(
+    SRCS
+        "../ai-esp32-rotary-encoder/src/AiEsp32RotaryEncoder.cpp"
+        "../ai-esp32-rotary-encoder/src/AiEsp32RotaryEncoderNumberSelector.cpp"
+    INCLUDE_DIRS
+        "../ai-esp32-rotary-encoder/src"
+    REQUIRES
+        arduino-esp32
+)

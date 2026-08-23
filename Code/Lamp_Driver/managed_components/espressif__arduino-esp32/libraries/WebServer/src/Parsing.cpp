@@ -170,6 +170,10 @@ bool WebServer::_parseRequest(NetworkClient &client) {
         } else if (headerValue.startsWith(F("multipart/"))) {
           boundaryStr = headerValue.substring(headerValue.indexOf('=') + 1);
           boundaryStr.replace("\"", "");
+          if (boundaryStr.length() > 70) {  // RFC 2046: max boundary length is 70
+            log_e("Invalid boundary length: %s", boundaryStr.c_str());
+            return false;
+          }
           isForm = true;
         }
       } else if (headerName.equalsIgnoreCase(F("Content-Length"))) {
@@ -189,8 +193,8 @@ bool WebServer::_parseRequest(NetworkClient &client) {
       _currentHandler->raw(*this, _currentUri, *_currentRaw);
       _currentRaw->status = RAW_WRITE;
 
-      while (_currentRaw->totalSize < _clientContentLength) {
-        size_t read_len = std::min(_clientContentLength - _currentRaw->totalSize, (size_t)HTTP_RAW_BUFLEN);
+      while (_currentRaw->totalSize < (size_t)_clientContentLength) {
+        size_t read_len = std::min((size_t)_clientContentLength - _currentRaw->totalSize, (size_t)HTTP_RAW_BUFLEN);
         _currentRaw->currentSize = client.readBytes(_currentRaw->buf, read_len);
         _currentRaw->totalSize += _currentRaw->currentSize;
         if (_currentRaw->currentSize == 0) {
@@ -206,7 +210,7 @@ bool WebServer::_parseRequest(NetworkClient &client) {
     } else if (!isForm) {
       size_t plainLength;
       char *plainBuf = readBytesWithTimeout(client, _clientContentLength, plainLength, HTTP_MAX_POST_WAIT);
-      if (plainLength < _clientContentLength) {
+      if (plainLength < (size_t)_clientContentLength) {
         free(plainBuf);
         return false;
       }
@@ -407,7 +411,7 @@ int WebServer::_uploadReadByte(NetworkClient &client) {
 
 bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32_t len) {
   (void)len;
-  log_v("Parse Form: Boundary: %s Length: %d", boundary.c_str(), len);
+  log_v("Parse Form: Boundary: %s Length: %" PRIu32, boundary.c_str(), len);
   String line;
   int retry = 0;
   do {
@@ -432,7 +436,7 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
 
       line = client.readStringUntil('\r');
       client.readStringUntil('\n');
-      if (line.length() > 19 && line.substring(0, 19).equalsIgnoreCase(F("Content-Disposition"))) {
+      if (line.length() > (size_t)19 && line.substring(0, 19).equalsIgnoreCase(F("Content-Disposition"))) {
         int nameStart = line.indexOf('=');
         if (nameStart != -1) {
           argName = line.substring(nameStart + 2);
@@ -455,7 +459,7 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
           line = client.readStringUntil('\r');
           client.readStringUntil('\n');
           while (line.length() > 0) {
-            if (line.length() > 12 && line.substring(0, 12).equalsIgnoreCase(FPSTR(Content_Type))) {
+            if (line.length() > (size_t)12 && line.substring(0, 12).equalsIgnoreCase(FPSTR(Content_Type))) {
               argType = line.substring(line.indexOf(':') + 2);
             }
             //skip over any other headers
@@ -470,7 +474,7 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
               if (line.startsWith("--" + boundary)) {
                 break;
               }
-              if (argValue.length() > 0) {
+              if (argValue.length() > (size_t)0) {
                 argValue += "\n";
               }
               argValue += line;
@@ -485,7 +489,7 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
               log_v("Done Parsing POST");
               break;
             } else if (_postArgsLen >= WEBSERVER_MAX_POST_ARGS) {
-              log_e("Too many PostArgs (max: %d) in request.", WEBSERVER_MAX_POST_ARGS);
+              log_e("Too many PostArgs (max: %u) in request.", WEBSERVER_MAX_POST_ARGS);
               return false;
             }
           } else {
@@ -544,7 +548,7 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
             if (_currentHandler && _currentHandler->canUpload(*this, _currentUri)) {
               _currentHandler->upload(*this, _currentUri, *_currentUpload);
             }
-            log_v("End File: %s Type: %s Size: %d", _currentUpload->filename.c_str(), _currentUpload->type.c_str(), (int)_currentUpload->totalSize);
+            log_v("End File: %s Type: %s Size: %lu", _currentUpload->filename.c_str(), _currentUpload->type.c_str(), (unsigned long)_currentUpload->totalSize);
             if (!client.connected()) {
               return _parseFormUploadAborted();
             }

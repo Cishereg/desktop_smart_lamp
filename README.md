@@ -44,6 +44,7 @@ Copyright Notice: This project allows users to view, use, and modify the source 
 
 - [Important Notes](#important-notes)
 - [Download Steps](#download-steps)
+- [Flashing Guide](#flashing-guide)
 - [File Directory Description](#file-directory-description)
 - [Framework Used](#framework-used)
 - [Dependencies](#dependencies)
@@ -70,9 +71,23 @@ Copyright Notice: This project allows users to view, use, and modify the source 
 4. ~~HomeAssistant integration~~ Abandoned, no demand, don't want to work on it anymore
 
 ### Download Steps
-1. Download ``Code\Lamp_Driver\Lamp_Driver.bin``
-2. Download ``Code\rotary_controller\rotary_controller.bin``
-3. Use the ``idf.py flash`` tool to directly flash to the corresponding board. Automatic pairing is implemented. For first-time use, manual pairing may be required once. See **Interaction Operations** for manual pairing instructions.
+1. Download driver-board firmware ``Code\Lamp_Driver\Lamp_Driver_full.bin``.
+2. Download controller-board firmware ``Code\rotary_controller\rotary_controller_full.bin``.
+3. Both files are complete merged firmware images. Flash each image to its corresponding board. Automatic pairing is implemented; manual pairing may be needed once on first use. See **Interaction Operations** for manual pairing instructions.
+
+### Flashing Guide
+
+This project uses ESP32-C2 modules. Each merged firmware image includes the bootloader, partition table, and application. Do not flash the driver and controller images to the opposite boards, and do not flash a partition table separately.
+
+1. Connect the target board to the computer and enter ESP32-C2 download mode. Usually, hold ``BOOT`` and press ``EN/RST`` to reset; the exact operation can vary with the USB-to-serial adapter.
+2. Flash with the [official Espressif esptool documentation](https://docs.espressif.com/projects/esptool/en/latest/esp32c2/installation.html). Replace ``COM3`` with the actual serial port and use the corresponding ``*_full.bin`` file:
+
+```bash
+esptool.py --chip esp32c2 --port COM3 --baud 460800 write_flash --flash_mode dio --flash_freq 60m --flash_size 2MB 0x0 Lamp_Driver_full.bin
+```
+
+3. For Espressif Flash Download Tool, select ``ESP32-C2``, add the applicable ``*_full.bin`` at address ``0x0``, and set flash parameters to ``DIO / 60 MHz / 2 MB``.
+4. Reset the board after flashing. The complete image overwrites existing NVS settings; if automatic pairing does not work after reflashing, pair again in **Interaction Operations**.
 
 ### Interaction Operations
 - **Rotate encoder clockwise/counterclockwise:** Brighten/Dim the light
@@ -273,6 +288,4 @@ This project is signed under MIT License, see [LICENSE.txt](https://github.com/g
 [license-url]: https://github.com/grant-Gan/desktop_smart_lamp/blob/master/LICENSE.txt
 [bilibili-shield]: https://img.shields.io/badge/关注我-FB7299?logo=bilibili&logoColor=white
 [bilibili-url]: https://www.bilibili.com/video/BV1rygnzuE4w
-
-
 

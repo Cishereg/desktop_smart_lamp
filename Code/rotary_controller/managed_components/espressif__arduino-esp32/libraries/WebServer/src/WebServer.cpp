@@ -143,6 +143,8 @@ bool WebServer::authenticateBasicSHA1(const char *_username, const char *_sha1Ba
 
 bool WebServer::authenticate(const char *_username, const char *_password) {
   return WebServer::authenticate([_username, _password](HTTPAuthMethod mode, String username, String params[]) -> String * {
+    (void)mode;
+    (void)params;
     return username.equalsConstantTime(_username) ? new String(_password) : NULL;
   });
 }
@@ -198,6 +200,17 @@ bool WebServer::authenticate(THandlerFunctionAuthCheck fn) {
     String _realm = _extractParam(authReq, F("realm=\""), '\"');
     String _uri = _extractParam(authReq, F("uri=\""), '\"');
     if (!_username.length()) {
+      goto exf;
+    }
+    // The digest "uri" parameter may include a query string, while _currentUri
+    // is parsed without it. Normalize by comparing only the path portion.
+    String _uriPath = _uri;
+    int qmarkIndex = _uriPath.indexOf('?');
+    if (qmarkIndex >= 0) {
+      _uriPath = _uriPath.substring(0, qmarkIndex);
+    }
+    if (_uriPath != _currentUri) {
+      log_e("Authentication Failed: URI mismatch");
       goto exf;
     }
 
@@ -279,7 +292,7 @@ String WebServer::_getRandomHexString() {
   char buffer[33];  // buffer to hold 32 Hex Digit + /0
   int i;
   for (i = 0; i < 4; i++) {
-    sprintf(buffer + (i * 8), "%08lx", esp_random());
+    snprintf(buffer + (i * 8), sizeof(buffer) - (size_t)(i * 8), "%08" PRIx32, esp_random());
   }
   return String(buffer);
 }
@@ -502,6 +515,16 @@ void WebServer::stop() {
 }
 
 void WebServer::sendHeader(const String &name, const String &value, bool first) {
+  if (name.indexOf('\r') != -1 || name.indexOf('\n') != -1) {
+    log_e("Invalid character in HTTP header name");
+    return;
+  }
+
+  if (value.indexOf('\r') != -1 || value.indexOf('\n') != -1) {
+    log_e("Invalid character in HTTP header value");
+    return;
+  }
+
   RequestArgument *header = new RequestArgument();
   header->key = name;
   header->value = value;
@@ -539,6 +562,76 @@ void WebServer::enableCrossOrigin(boolean value) {
 void WebServer::enableETag(bool enable, ETagFunction fn) {
   _eTagEnabled = enable;
   _eTagFunction = fn;
+}
+
+void WebServer::chunkResponseBegin(const char *contentType) {
+  if (_chunkedResponseActive) {
+    log_e("Already in chunked response mode");
+    return;
+  }
+
+  if (strchr(contentType, '\r') || strchr(contentType, '\n')) {
+    log_e("Invalid character in content type");
+    return;
+  }
+
+  _chunkedResponseActive = true;
+  _chunkedClient = _currentClient;
+
+  _contentLength = CONTENT_LENGTH_UNKNOWN;
+
+  String header;
+  _prepareHeader(header, 200, contentType, 0);
+  _currentClientWrite(header.c_str(), header.length());
+
+  _chunkedResponseActive = true;
+  _chunkedClient = _currentClient;
+}
+
+void WebServer::chunkWrite(const char *data, size_t length) {
+  if (!_chunkedResponseActive) {
+    log_e("Chunked response has not been started");
+    return;
+  }
+
+  char chunkSize[11];
+  snprintf(chunkSize, sizeof(chunkSize), "%lx\r\n", (unsigned long)length);
+
+  if (_chunkedClient.write(chunkSize) != strlen(chunkSize)) {
+    log_e("Failed to write chunk size");
+    _chunkedResponseActive = false;
+    return;
+  }
+
+  if (_chunkedClient.write((const uint8_t *)data, length) != length) {
+    log_e("Failed to write chunk data");
+    _chunkedResponseActive = false;
+    return;
+  }
+
+  if (_chunkedClient.write("\r\n") != 2) {
+    log_e("Failed to write chunk terminator");
+    _chunkedResponseActive = false;
+    return;
+  }
+}
+
+void WebServer::chunkResponseEnd() {
+  if (!_chunkedResponseActive) {
+    log_e("Chunked response has not been started");
+    return;
+  }
+
+  if (_chunkedClient.write("0\r\n\r\n", 5) != 5) {
+    log_e("Failed to write terminating chunk");
+  }
+
+  _chunkedClient.clear();
+  _chunkedResponseActive = false;
+  _chunked = false;
+  _chunkedClient = NetworkClient();
+
+  _clearResponseHeaders();
 }
 
 void WebServer::_prepareHeader(String &response, int code, const char *content_type, size_t contentLength) {
@@ -612,6 +705,20 @@ void WebServer::send(int code, const char *content_type, const char *content) {
   send(code, content_type, passStr);
 }
 
+void WebServer::send(int code, const char *content_type, Stream &stream, size_t content_length) {
+  if (!content_length) {
+    content_length = stream.available();
+    if (!content_length) {
+      send(204);
+      return;
+    }
+  }
+  String header;
+  _prepareHeader(header, code, content_type, content_length);
+  _currentClientWrite(header.c_str(), header.length());
+  _currentClient.write(stream, content_length);
+}
+
 void WebServer::send_P(int code, PGM_P content_type, PGM_P content) {
   size_t contentLength = 0;
 
@@ -643,9 +750,9 @@ void WebServer::sendContent(const String &content) {
 void WebServer::sendContent(const char *content, size_t contentLength) {
   const char *footer = "\r\n";
   if (_chunked) {
-    char *chunkSize = (char *)malloc(11);
+    char *chunkSize = (char *)malloc(19);
     if (chunkSize) {
-      sprintf(chunkSize, "%x%s", contentLength, footer);
+      snprintf(chunkSize, 19, "%lx%s", (unsigned long)contentLength, footer);
       _currentClientWrite(chunkSize, strlen(chunkSize));
       free(chunkSize);
     }
@@ -666,9 +773,9 @@ void WebServer::sendContent_P(PGM_P content) {
 void WebServer::sendContent_P(PGM_P content, size_t size) {
   const char *footer = "\r\n";
   if (_chunked) {
-    char *chunkSize = (char *)malloc(11);
+    char *chunkSize = (char *)malloc(19);
     if (chunkSize) {
-      sprintf(chunkSize, "%x%s", size, footer);
+      snprintf(chunkSize, 19, "%lx%s", (unsigned long)size, footer);
       _currentClientWrite(chunkSize, strlen(chunkSize));
       free(chunkSize);
     }
@@ -690,6 +797,7 @@ void WebServer::_streamFileCore(const size_t fileSize, const String &fileName, c
     sendHeader(F("Content-Encoding"), F("gzip"));
   }
   send(code, contentType, "");
+  setContentLength(CONTENT_LENGTH_NOT_SET);
 }
 
 String WebServer::pathArg(unsigned int i) const {

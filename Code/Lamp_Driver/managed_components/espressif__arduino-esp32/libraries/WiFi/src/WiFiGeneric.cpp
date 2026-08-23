@@ -24,7 +24,7 @@
 
 #include "WiFi.h"
 #include "WiFiGeneric.h"
-#if SOC_WIFI_SUPPORTED || CONFIG_ESP_WIFI_REMOTE_ENABLED
+#if SOC_WIFI_SUPPORTED || CONFIG_ESP_HOSTED_ENABLED
 
 extern "C" {
 #include <stdint.h>
@@ -56,6 +56,13 @@ extern "C" {
 #include <vector>
 #include "sdkconfig.h"
 
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+#define esp_interface_t wifi_interface_t
+#define ESP_IF_WIFI_AP  WIFI_IF_AP
+#define ESP_IF_WIFI_STA WIFI_IF_STA
+#define ESP_IF_MAX      3
+#endif
+
 ESP_EVENT_DEFINE_BASE(ARDUINO_EVENTS);
 
 static esp_netif_t *esp_netifs[ESP_IF_MAX] = {NULL, NULL, NULL};
@@ -68,6 +75,7 @@ esp_netif_t *get_esp_interface_netif(esp_interface_t interface) {
 }
 
 static void _arduino_event_cb(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
+  (void)arg;
   arduino_event_t arduino_event;
   arduino_event.event_id = ARDUINO_EVENT_MAX;
 
@@ -77,7 +85,7 @@ static void _arduino_event_cb(void *arg, esp_event_base_t event_base, int32_t ev
   if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_SCAN_DONE) {
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_VERBOSE
     wifi_event_sta_scan_done_t *event = (wifi_event_sta_scan_done_t *)event_data;
-    log_v("SCAN Done: ID: %u, Status: %u, Results: %u", event->scan_id, event->status, event->number);
+    log_v("SCAN Done: ID: %u, Status: %" PRIu32 ", Results: %u", event->scan_id, event->status, event->number);
 #endif
     arduino_event.event_id = ARDUINO_EVENT_WIFI_SCAN_DONE;
     memcpy(&arduino_event.event_info.wifi_scan_done, event_data, sizeof(wifi_event_sta_scan_done_t));
@@ -105,7 +113,7 @@ static void _arduino_event_cb(void *arg, esp_event_base_t event_base, int32_t ev
     arduino_event.event_id = ARDUINO_EVENT_WIFI_FTM_REPORT;
     memcpy(&arduino_event.event_info.wifi_ftm_report, event_data, sizeof(wifi_event_ftm_report_t));
 
-#if !CONFIG_ESP_WIFI_REMOTE_ENABLED
+#if !CONFIG_ESP_HOSTED_ENABLED
     /*
 	 * SMART CONFIG
 	 * */
@@ -176,7 +184,7 @@ static bool initWiFiEvents() {
     return false;
   }
 
-#if !CONFIG_ESP_WIFI_REMOTE_ENABLED
+#if !CONFIG_ESP_HOSTED_ENABLED
   if (esp_event_handler_instance_register(SC_EVENT, ESP_EVENT_ANY_ID, &_arduino_event_cb, NULL, NULL)) {
     log_e("event_handler_instance_register for SC_EVENT Failed!");
     return false;
@@ -199,7 +207,7 @@ static bool deinitWiFiEvents() {
     return false;
   }
 
-#if !CONFIG_ESP_WIFI_REMOTE_ENABLED
+#if !CONFIG_ESP_HOSTED_ENABLED
   if (esp_event_handler_unregister(SC_EVENT, ESP_EVENT_ANY_ID, &_arduino_event_cb)) {
     log_e("esp_event_handler_unregister for SC_EVENT Failed!");
     return false;
@@ -239,53 +247,19 @@ void WiFiGenericClass::useStaticBuffers(bool bufferMode) {
 extern "C" void phy_bbpll_en_usb(bool en);
 #endif
 
-#if CONFIG_ESP_WIFI_REMOTE_ENABLED
-extern "C" {
-//#include "esp_hosted.h"
-#include "esp_hosted_transport_config.h"
-extern esp_err_t esp_hosted_init();
-extern esp_err_t esp_hosted_deinit();
-};
-static bool hosted_initialized = false;
+#if CONFIG_ESP_HOSTED_ENABLED
 
-static bool wifiHostedInit() {
-  if (!hosted_initialized) {
-    hosted_initialized = true;
-    struct esp_hosted_sdio_config conf = INIT_DEFAULT_HOST_SDIO_CONFIG();
-    conf.pin_clk.pin = CONFIG_ESP_SDIO_PIN_CLK;
-    conf.pin_cmd.pin = CONFIG_ESP_SDIO_PIN_CMD;
-    conf.pin_d0.pin = CONFIG_ESP_SDIO_PIN_D0;
-    conf.pin_d1.pin = CONFIG_ESP_SDIO_PIN_D1;
-    conf.pin_d2.pin = CONFIG_ESP_SDIO_PIN_D2;
-    conf.pin_d3.pin = CONFIG_ESP_SDIO_PIN_D3;
-    //conf.pin_rst.pin = CONFIG_ESP_SDIO_GPIO_RESET_SLAVE;
-    // esp_hosted_sdio_set_config() will fail on second attempt but here temporarily to not cause exception on reinit
-    if (esp_hosted_sdio_set_config(&conf) != ESP_OK || esp_hosted_init() != ESP_OK) {
-      log_e("esp_hosted_init failed!");
-      hosted_initialized = false;
-      return false;
-    }
-    log_v("ESP-HOSTED initialized!");
-  }
-  // Attach pins to PeriMan here
-  // Slave chip model is CONFIG_IDF_SLAVE_TARGET
-  // CONFIG_ESP_SDIO_PIN_CMD
-  // CONFIG_ESP_SDIO_PIN_CLK
-  // CONFIG_ESP_SDIO_PIN_D0
-  // CONFIG_ESP_SDIO_PIN_D1
-  // CONFIG_ESP_SDIO_PIN_D2
-  // CONFIG_ESP_SDIO_PIN_D3
-  // CONFIG_ESP_SDIO_GPIO_RESET_SLAVE
-
-  return true;
+bool WiFiGenericClass::setPins(int8_t clk, int8_t cmd, int8_t d0, int8_t d1, int8_t d2, int8_t d3, int8_t rst) {
+  return hostedSetPins(clk, cmd, d0, d1, d2, d3, rst);
 }
+
 #endif
 
 bool wifiLowLevelInit(bool persistent) {
   if (!lowLevelInitDone) {
     lowLevelInitDone = true;
-#if CONFIG_ESP_WIFI_REMOTE_ENABLED
-    if (!wifiHostedInit()) {
+#if CONFIG_ESP_HOSTED_ENABLED
+    if (!hostedInitWiFi()) {
       lowLevelInitDone = false;
       return lowLevelInitDone;
     }
@@ -296,6 +270,12 @@ bool wifiLowLevelInit(bool persistent) {
     }
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+
+#if CONFIG_ESP_HOSTED_ENABLED
+    // required for proper work when esp-hosted is used.
+    cfg.nvs_enable = false;
+    persistent = false;
+#endif
 
     if (!WiFiGenericClass::useStaticBuffers()) {
       cfg.static_tx_buf_num = 0;
@@ -353,12 +333,8 @@ static bool wifiLowLevelDeinit() {
       arduino_event_t arduino_event;
       arduino_event.event_id = ARDUINO_EVENT_WIFI_OFF;
       Network.postEvent(&arduino_event);
-#if CONFIG_ESP_WIFI_REMOTE_ENABLED
-      if (hosted_initialized && esp_hosted_deinit() == ESP_OK) {
-        hosted_initialized = false;
-        log_v("ESP-HOSTED uninitialized!");
-        // detach SDIO pins from PeriMan
-      }
+#if CONFIG_ESP_HOSTED_ENABLED
+      hostedDeinitWiFi();
 #endif
     }
   }
@@ -378,6 +354,10 @@ static bool espWiFiStart() {
     log_e("esp_wifi_start 0x%x: %s", err, esp_err_to_name(err));
     return _esp_wifi_started;
   }
+#if SOC_WIFI_SUPPORT_5G
+  log_v("Setting Band Mode to AUTO");
+  esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
+#endif
   return _esp_wifi_started;
 }
 
@@ -402,7 +382,6 @@ static bool espWiFiStop() {
 
 bool WiFiGenericClass::_persistent = true;
 bool WiFiGenericClass::_long_range = false;
-wifi_mode_t WiFiGenericClass::_forceSleepLastMode = WIFI_MODE_NULL;
 #if CONFIG_IDF_TARGET_ESP32S2
 wifi_ps_type_t WiFiGenericClass::_sleepEnabled = WIFI_PS_NONE;
 #else
@@ -439,7 +418,7 @@ void WiFiGenericClass::_eventCallback(arduino_event_t *event) {
   // log_d("Arduino Event: %d - %s", event->event_id, WiFi.eventName(event->event_id));
   if (event->event_id == ARDUINO_EVENT_WIFI_SCAN_DONE) {
     WiFiScanClass::_scanDone();
-#if !CONFIG_ESP_WIFI_REMOTE_ENABLED
+#if !CONFIG_ESP_HOSTED_ENABLED
   } else if (event->event_id == ARDUINO_EVENT_SC_GOT_SSID_PSWD) {
     WiFi.begin(
       (const char *)event->event_info.sc_got_ssid_pswd.ssid, (const char *)event->event_info.sc_got_ssid_pswd.password, 0,
@@ -486,7 +465,7 @@ int WiFiGenericClass::setChannel(uint8_t primary, wifi_second_chan_t secondary) 
   uint8_t max_chan = min_chan + country.nchan - 1;
 
   if (primary < min_chan || primary > max_chan) {
-    log_e("Invalid primary channel: %d. Valid range is %d-%d for country %s", primary, min_chan, max_chan, country.cc);
+    log_e("Invalid primary channel: %u. Valid range is %u-%u for country %s", primary, min_chan, max_chan, country.cc);
     return ESP_ERR_INVALID_ARG;
   }
 
@@ -513,6 +492,107 @@ void WiFiGenericClass::persistent(bool persistent) {
  */
 void WiFiGenericClass::enableLongRange(bool enable) {
   _long_range = enable;
+}
+
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+#define WIFI_PROTOCOL_DEFAULT (WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_11AX)
+#else
+#define WIFI_PROTOCOL_DEFAULT (WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N)
+#endif
+
+#if SOC_WIFI_SUPPORT_5G
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+#define WIFI_PROTOCOL_DEFAULT_5G (WIFI_PROTOCOL_11A | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_11AC | WIFI_PROTOCOL_11AX)
+#else
+#define WIFI_PROTOCOL_DEFAULT_5G (WIFI_PROTOCOL_11A | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_11AC)
+#endif
+#endif
+
+static bool _wifi_is_lr_enabled(wifi_interface_t ifx) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2) && SOC_WIFI_SUPPORT_5G
+  wifi_band_mode_t band_mode = WIFI_BAND_MODE_AUTO;
+  esp_err_t err = esp_wifi_get_band_mode(&band_mode);
+  if (err != ESP_OK) {
+    log_e("Failed to get Current Band Mode: 0x%x: %s", err, esp_err_to_name(err));
+    return false;
+  }
+  if (band_mode == WIFI_BAND_MODE_AUTO) {
+    wifi_protocols_t protocols = {.ghz_2g = 0, .ghz_5g = 0};
+    err = esp_wifi_get_protocols(ifx, &protocols);
+    if (err != ESP_OK) {
+      log_e("Failed to get Current Protocols: 0x%x: %s", err, esp_err_to_name(err));
+      return false;
+    }
+    return protocols.ghz_2g == WIFI_PROTOCOL_LR;
+  } else if (band_mode == WIFI_BAND_MODE_5G_ONLY) {
+    return false;
+  }
+#endif
+  uint16_t protocol_bitmap = 0;
+  esp_err_t err2 = esp_wifi_get_protocol(ifx, (uint8_t *)&protocol_bitmap);
+  if (err2 != ESP_OK) {
+    log_e("Failed to get Current Protocols: 0x%x: %s", err2, esp_err_to_name(err2));
+    return false;
+  }
+  return protocol_bitmap == WIFI_PROTOCOL_LR;
+}
+
+static bool _wifi_enable_lr(wifi_interface_t ifx) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2) && SOC_WIFI_SUPPORT_5G
+  wifi_band_mode_t band_mode = WIFI_BAND_MODE_AUTO;
+  esp_err_t err = esp_wifi_get_band_mode(&band_mode);
+  if (err != ESP_OK) {
+    log_e("Failed to get Current Band Mode: 0x%x: %s", err, esp_err_to_name(err));
+    return false;
+  }
+  if (band_mode == WIFI_BAND_MODE_AUTO) {
+    wifi_protocols_t protocols = {.ghz_2g = WIFI_PROTOCOL_LR, .ghz_5g = WIFI_PROTOCOL_DEFAULT_5G};
+    err = esp_wifi_set_protocols(ifx, &protocols);
+    if (err != ESP_OK) {
+      log_e("Failed to set LR Protocol: 0x%x: %s", err, esp_err_to_name(err));
+      return false;
+    }
+    return true;
+  } else if (band_mode == WIFI_BAND_MODE_5G_ONLY) {
+    log_e("LR Protocol can only be enabled on 2.4GHz WiFi");
+    return false;
+  }
+#endif
+  esp_err_t err2 = esp_wifi_set_protocol(ifx, WIFI_PROTOCOL_LR);
+  if (err2 != ESP_OK) {
+    log_e("Failed to set LR Protocol: 0x%x: %s", err2, esp_err_to_name(err2));
+    return false;
+  }
+  return true;
+}
+
+static bool _wifi_disable_lr(wifi_interface_t ifx) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2) && SOC_WIFI_SUPPORT_5G
+  wifi_band_mode_t band_mode = WIFI_BAND_MODE_AUTO;
+  esp_err_t err = esp_wifi_get_band_mode(&band_mode);
+  if (err != ESP_OK) {
+    log_e("Failed to get Current Band Mode: 0x%x: %s", err, esp_err_to_name(err));
+    return false;
+  }
+  if (band_mode == WIFI_BAND_MODE_AUTO) {
+    wifi_protocols_t protocols = {.ghz_2g = WIFI_PROTOCOL_DEFAULT, .ghz_5g = WIFI_PROTOCOL_DEFAULT_5G};
+    err = esp_wifi_set_protocols(ifx, &protocols);
+    if (err != ESP_OK) {
+      log_e("Failed to set Default Protocol: 0x%x: %s", err, esp_err_to_name(err));
+      return false;
+    }
+    return true;
+  } else if (band_mode == WIFI_BAND_MODE_5G_ONLY) {
+    log_e("LR Protocol can only be disabled on 2.4GHz WiFi");
+    return false;
+  }
+#endif
+  esp_err_t err2 = esp_wifi_set_protocol(ifx, WIFI_PROTOCOL_DEFAULT);
+  if (err2 != ESP_OK) {
+    log_e("Failed to set Default Protocol: 0x%x: %s", err2, esp_err_to_name(err2));
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -583,43 +663,33 @@ bool WiFiGenericClass::mode(wifi_mode_t m) {
 
   if (_long_range) {
     if (m & WIFI_MODE_STA) {
-      err = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_LR);
-      if (err != ESP_OK) {
-        log_e("Could not enable long range on STA! 0x%x: %s", err, esp_err_to_name(err));
+      if (!_wifi_enable_lr(WIFI_IF_STA)) {
+        log_e("Could not enable long range on STA!");
         return false;
       }
     }
     if (m & WIFI_MODE_AP) {
-      err = esp_wifi_set_protocol(WIFI_IF_AP, WIFI_PROTOCOL_LR);
-      if (err != ESP_OK) {
-        log_e("Could not enable long range on AP! 0x%x: %s", err, esp_err_to_name(err));
+      if (!_wifi_enable_lr(WIFI_IF_AP)) {
+        log_e("Could not enable long range on AP!");
         return false;
       }
     }
   } else {
-#if CONFIG_SOC_WIFI_HE_SUPPORT
-#define WIFI_PROTOCOL_DEFAULT (WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_11AX)
-#else
-#define WIFI_PROTOCOL_DEFAULT (WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N)
-#endif
-    uint8_t current_protocol = 0;
     if (m & WIFI_MODE_STA) {
-      err = esp_wifi_get_protocol(WIFI_IF_STA, &current_protocol);
-      if (err == ESP_OK && current_protocol == WIFI_PROTOCOL_LR) {
+      if (_wifi_is_lr_enabled(WIFI_IF_STA)) {
         log_v("Disabling long range on STA");
-        err = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_DEFAULT);
-        if (err != ESP_OK) {
-          log_e("Could not disable long range on STA! 0x%x: %s", err, esp_err_to_name(err));
+        if (!_wifi_disable_lr(WIFI_IF_STA)) {
+          log_e("Could not disable long range on STA!");
+          return false;
         }
       }
     }
     if (m & WIFI_MODE_AP) {
-      err = esp_wifi_get_protocol(WIFI_IF_AP, &current_protocol);
-      if (err == ESP_OK && current_protocol == WIFI_PROTOCOL_LR) {
+      if (_wifi_is_lr_enabled(WIFI_IF_AP)) {
         log_v("Disabling long range on AP");
-        err = esp_wifi_set_protocol(WIFI_IF_AP, WIFI_PROTOCOL_DEFAULT);
-        if (err != ESP_OK) {
-          log_e("Could not disable long range on AP! 0x%x: %s", err, esp_err_to_name(err));
+        if (!_wifi_disable_lr(WIFI_IF_AP)) {
+          log_e("Could not disable long range on AP!");
+          return false;
         }
       }
     }
@@ -693,7 +763,7 @@ bool WiFiGenericClass::enableAP(bool enable) {
 }
 
 /**
- * control modem sleep when only in STA mode
+ * Enable or disable WiFi modem power save mode
  * @param enable bool
  * @return ok
  */
@@ -702,31 +772,122 @@ bool WiFiGenericClass::setSleep(bool enabled) {
 }
 
 /**
- * control modem sleep when only in STA mode
+ * Set WiFi modem power save mode
  * @param mode wifi_ps_type_t
  * @return ok
  */
 bool WiFiGenericClass::setSleep(wifi_ps_type_t sleepType) {
-  if (sleepType != _sleepEnabled) {
+  if (sleepType > WIFI_PS_MAX_MODEM) {
+    return false;
+  }
+
+  if (!WiFi.STA.started()) {
     _sleepEnabled = sleepType;
-    if (WiFi.STA.started()) {
-      esp_err_t err = esp_wifi_set_ps(_sleepEnabled);
-      if (err != ESP_OK) {
-        log_e("esp_wifi_set_ps failed!: 0x%x: %s", err, esp_err_to_name(err));
-        return false;
-      }
-    }
     return true;
   }
-  return false;
+
+  esp_err_t err = esp_wifi_set_ps(sleepType);
+  if (err != ESP_OK) {
+    log_e("esp_wifi_set_ps failed!: 0x%x: %s", err, esp_err_to_name(err));
+    return false;
+  }
+
+  _sleepEnabled = sleepType;
+  return true;
 }
 
 /**
- * get modem sleep enabled
- * @return true if modem sleep is enabled
+ * Get WiFi modem power save mode
+ * @return wifi_ps_type_t
  */
 wifi_ps_type_t WiFiGenericClass::getSleep() {
   return _sleepEnabled;
+}
+
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2)
+/**
+ * control wifi band mode
+ * @param band_mode enum possible band modes
+ * @return ok
+ */
+bool WiFiGenericClass::setBandMode(wifi_band_mode_t band_mode) {
+#if SOC_WIFI_SUPPORT_5G
+  if (!WiFi.STA.started() && !WiFi.AP.started()) {
+    log_e("You need to start WiFi first");
+    return false;
+  }
+  wifi_band_mode_t bm = WIFI_BAND_MODE_AUTO;
+  esp_err_t err = esp_wifi_get_band_mode(&bm);
+  if (err != ESP_OK) {
+    log_e("Failed to get Current Band Mode: 0x%x: %s", err, esp_err_to_name(err));
+    return false;
+  } else if (bm == band_mode) {
+    log_d("No change in Band Mode");
+    return true;
+  } else {
+    log_d("Switching Band Mode from %d to %d", bm, band_mode);
+  }
+#if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_ERROR
+  if (WiFi.STA.connected() || WiFi.AP.connected()) {
+    log_e("Your network will get disconnected!");
+  }
+#endif
+  err = esp_wifi_set_band_mode(band_mode);
+  if (err != ESP_OK) {
+    log_e("Failed to set Band Mode: 0x%x: %s", err, esp_err_to_name(err));
+    return false;
+  }
+  delay(100);
+  return true;
+#else
+  if (band_mode == WIFI_BAND_MODE_5G_ONLY) {
+    log_e("This chip supports only 2.4GHz WiFi");
+  }
+  return band_mode != WIFI_BAND_MODE_5G_ONLY;
+#endif
+}
+
+/**
+ * get the current enabled wifi band mode
+ * @return enum band mode
+ */
+wifi_band_mode_t WiFiGenericClass::getBandMode() {
+#if SOC_WIFI_SUPPORT_5G
+  wifi_band_mode_t band_mode = WIFI_BAND_MODE_AUTO;
+  if (!WiFi.STA.started() && !WiFi.AP.started()) {
+    log_e("You need to start WiFi first");
+    return band_mode;
+  }
+  esp_err_t err = esp_wifi_get_band_mode(&band_mode);
+  if (err != ESP_OK) {
+    log_e("Failed to get Band Mode: 0x%x: %s", err, esp_err_to_name(err));
+  }
+  return band_mode;
+#else
+  return WIFI_BAND_MODE_2G_ONLY;
+#endif
+}
+#endif
+
+/**
+ * get the current active wifi band
+ * @return enum band
+ */
+wifi_band_t WiFiGenericClass::getBand() {
+#if SOC_WIFI_SUPPORT_5G
+  wifi_band_t band = WIFI_BAND_2G;
+  if (!WiFi.STA.started() && !WiFi.AP.started()) {
+    log_e("You need to start WiFi first");
+    return band;
+  }
+  esp_err_t err = esp_wifi_get_band(&band);
+  if (err != ESP_OK) {
+    log_e("Failed to get Band: 0x%x: %s", err, esp_err_to_name(err));
+  }
+  return band;
+#else
+  return WIFI_BAND_2G;
+#endif
 }
 
 /**
@@ -770,7 +931,14 @@ wifi_power_t WiFiGenericClass::getTxPower() {
  */
 bool WiFiGenericClass::initiateFTM(uint8_t frm_count, uint16_t burst_period, uint8_t channel, const uint8_t *mac) {
   wifi_ftm_initiator_cfg_t ftmi_cfg = {
-    .resp_mac = {0, 0, 0, 0, 0, 0}, .channel = channel, .frm_count = frm_count, .burst_period = burst_period, .use_get_report_api = true
+    .resp_mac = {0, 0, 0, 0, 0, 0},
+    .channel = channel,
+    .frm_count = frm_count,
+    .burst_period = burst_period
+#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)
+    ,
+    .use_get_report_api = true
+#endif
   };
   if (mac != NULL) {
     memcpy(ftmi_cfg.resp_mac, mac, 6);
@@ -793,7 +961,7 @@ bool WiFiGenericClass::initiateFTM(uint8_t frm_count, uint16_t burst_period, uin
  * @return true on success
  */
 bool WiFiGenericClass::setDualAntennaConfig(uint8_t gpio_ant1, uint8_t gpio_ant2, wifi_rx_ant_t rx_mode, wifi_tx_ant_t tx_mode) {
-#if !CONFIG_ESP_WIFI_REMOTE_ENABLED
+#if !CONFIG_ESP_HOSTED_ENABLED
 
   esp_phy_ant_gpio_config_t wifi_ant_io;
 

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -67,6 +67,45 @@ TEST_CASE("Test polymorphic delete for custom device/dte", "[esp_modem]")
     delete custom_dte;
 }
 
+TEST_CASE("PDP context protocol and CID from DCE config", "[esp_modem]")
+{
+    auto term = std::make_unique<LoopbackTerm>(true);
+    auto loopback = term.get();
+    auto dte = std::make_shared<DTE>(std::move(term));
+    esp_modem_dce_config_t dce_config = ESP_MODEM_DCE_DEFAULT_CONFIG("telstra.internet");
+    dce_config.protocol_type = "IPV6";
+    dce_config.context_id = 3;
+    auto device = std::make_unique<GenericModule>(dte, &dce_config);
+
+    CHECK(device->setup_data_mode());
+    CHECK(loopback->get_last_command() == "AT+CGDCONT=3,\"IPV6\",\"telstra.internet\"\r");
+
+    // set_apn keeps protocol type and CID
+    device->set_apn("other.apn");
+    CHECK(device->setup_data_mode());
+    CHECK(loopback->get_last_command() == "AT+CGDCONT=3,\"IPV6\",\"other.apn\"\r");
+
+    // Full PDP replace (dual stack, default CID)
+    auto new_pdp = std::make_unique<PdpContext>("verizon");
+    new_pdp->protocol_type = "IPV4V6";
+    device->configure_pdp_context(std::move(new_pdp));
+    CHECK(device->setup_data_mode());
+    CHECK(loopback->get_last_command() == "AT+CGDCONT=1,\"IPV4V6\",\"verizon\"\r");
+}
+
+TEST_CASE("PDP context defaults when CID/protocol omitted", "[esp_modem]")
+{
+    auto term = std::make_unique<LoopbackTerm>(true);
+    auto loopback = term.get();
+    auto dte = std::make_shared<DTE>(std::move(term));
+    esp_modem_dce_config_t dce_config = {};
+    dce_config.apn = "internet";
+    auto device = std::make_unique<GenericModule>(dte, &dce_config);
+
+    CHECK(device->setup_data_mode());
+    CHECK(loopback->get_last_command() == "AT+CGDCONT=1,\"IP\",\"internet\"\r");
+}
+
 TEST_CASE("DCE AT parser", "[esp_modem]")
 {
     auto term = std::make_unique<LoopbackTerm>(true);
@@ -108,6 +147,29 @@ TEST_CASE("DCE AT parser", "[esp_modem]")
     CHECK(dce->get_operator_name(operator_name, act) == command_result::OK);
     CHECK(operator_name == "OperatorName");
     CHECK(act == 5);
+}
+
+TEST_CASE("SIM PUK recovery", "[esp_modem]")
+{
+    auto term = std::make_unique<LoopbackTerm>(true);
+    term->set_sim_puk_locked(true);
+    auto dte = std::make_shared<DTE>(std::move(term));
+    esp_modem_dce_config_t dce_config = ESP_MODEM_DCE_DEFAULT_CONFIG("APN");
+    esp_netif_t netif{};
+    auto dce = create_BG96_dce(&dce_config, dte, &netif);
+    CHECK(dce != nullptr);
+
+    sim_pin_state state;
+    CHECK(dce->read_pin_state(state) == command_result::OK);
+    CHECK(state == sim_pin_state::NEED_PUK);
+
+    bool pin_ok = true;
+    CHECK(dce->read_pin(pin_ok) == command_result::OK);
+    CHECK(pin_ok == false);
+
+    CHECK(dce->reset_pin("87654321", "1234") == command_result::OK);
+    CHECK(dce->read_pin_state(state) == command_result::OK);
+    CHECK(state == sim_pin_state::READY);
 }
 
 

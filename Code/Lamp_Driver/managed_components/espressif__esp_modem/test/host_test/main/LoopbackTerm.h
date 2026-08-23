@@ -1,10 +1,11 @@
 /*
- * SPDX-FileCopyrightText: 2022-2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
 #pragma once
 
+#include <atomic>
 #include "cxx_include/esp_modem_api.hpp"
 #include "cxx_include/esp_modem_terminal.hpp"
 
@@ -31,7 +32,16 @@ public:
 
     int read(uint8_t *data, size_t len) override;
 
-    void set_read_cb(std::function<bool(uint8_t *data, size_t len)> f) override;
+    void set_sim_puk_locked(bool locked)
+    {
+        needs_puk = locked;
+        pin_ok = false;
+    }
+
+    const std::string &get_last_command() const
+    {
+        return last_command;
+    }
 
 private:
     enum class status_t {
@@ -39,18 +49,26 @@ private:
         STOPPED
     };
     void batch_read();
-    std::function<bool(uint8_t *data, size_t len)> user_on_read;
+
+    /**
+     * @brief Stops the injection loop and waits for all pending async replies to complete
+     *
+     * Must be called before the read callback's owner (DTE) starts tearing itself down,
+     * so that no callback can fire into a half-destroyed object.
+     */
+    void finish_async();
+
     status_t status;
-    SignalGroup signal;
-    void init_signal();
     std::vector<uint8_t> loopback_data;
     size_t data_len;
     bool pin_ok;
+    bool needs_puk;
     bool is_bg96;
     size_t inject_by;
     size_t delay_before_inject;
     size_t delay_after_inject;
     std::vector<std::future<void>> async_results;
-    Lock on_read_guard;
+    std::atomic<bool> stopping;
+    std::string last_command;
 
 };

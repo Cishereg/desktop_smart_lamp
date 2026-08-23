@@ -1,6 +1,6 @@
 get_filename_component(LS_TESTDIR "${CMAKE_CURRENT_LIST_DIR}/../../libsodium/test/default" ABSOLUTE)
 
-set(TEST_CASES "aead_aegis128l;aead_aegis256;chacha20;aead_chacha20poly1305;box;box2;ed25519_convert;sign;hash")
+set(TEST_CASES "aead_aegis128l;aead_aegis256;chacha20;aead_chacha20poly1305;box;box2;ed25519_convert;sign;hash;kem;kem_mlkem768;kem_xwing")
 
 foreach(test_case ${TEST_CASES})
     file(GLOB test_case_file "${LS_TESTDIR}/${test_case}.c")
@@ -16,7 +16,7 @@ idf_component_register(SRCS "${TEST_CASES_FILES}" "test_sodium.c" "test_main.c"
                     WHOLE_ARCHIVE)
 
 # The libsodium test suite is designed to be run each test case as an executable on a desktop computer and uses
-# filesytem to write & then compare contents of each file.
+# filesystem to write & then compare contents of each file.
 #
 # For now, use their "BROWSER_TEST" mode with these hacks so that
 # multiple test cases can be combined into one ELF file.

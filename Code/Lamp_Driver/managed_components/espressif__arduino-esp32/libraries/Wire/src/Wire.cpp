@@ -39,7 +39,7 @@ extern "C" {
 #include "Arduino.h"
 
 TwoWire::TwoWire(uint8_t bus_num)
-  : num(bus_num & 1), sda(-1), scl(-1), bufferSize(I2C_BUFFER_LENGTH)  // default Wire Buffer Size
+  : num(bus_num), sda(-1), scl(-1), bufferSize(I2C_BUFFER_LENGTH)  // default Wire Buffer Size
     ,
     rxBuffer(NULL), rxIndex(0), rxLength(0), txBuffer(NULL), txLength(0), txAddress(0), _timeOutMillis(50), nonStop(false)
 #if !CONFIG_DISABLE_HAL_LOCKS
@@ -48,7 +48,7 @@ TwoWire::TwoWire(uint8_t bus_num)
 #endif
 #if SOC_I2C_SUPPORT_SLAVE
     ,
-    is_slave(false), user_onRequest(NULL), user_onReceive(NULL)
+    is_slave(false), user_onRequest(nullptr), user_onReceive(nullptr)
 #endif /* SOC_I2C_SUPPORT_SLAVE */
 {
 }
@@ -60,6 +60,10 @@ TwoWire::~TwoWire() {
     vSemaphoreDelete(lock);
   }
 #endif
+}
+
+uint8_t TwoWire::getBusNum() {
+  return num;
 }
 
 bool TwoWire::initPins(int sdaPin, int sclPin) {
@@ -142,14 +146,14 @@ bool TwoWire::allocateWireBuffer() {
   if (rxBuffer == NULL) {
     rxBuffer = (uint8_t *)malloc(bufferSize);
     if (rxBuffer == NULL) {
-      log_e("Can't allocate memory for I2C_%d rxBuffer", num);
+      log_e("Can't allocate memory for I2C_%u rxBuffer", num);
       return false;
     }
   }
   if (txBuffer == NULL) {
     txBuffer = (uint8_t *)malloc(bufferSize);
     if (txBuffer == NULL) {
-      log_e("Can't allocate memory for I2C_%d txBuffer", num);
+      log_e("Can't allocate memory for I2C_%u txBuffer", num);
       freeWireBuffer();  // free rxBuffer for safety!
       return false;
     }
@@ -482,10 +486,6 @@ size_t TwoWire::requestFrom(uint8_t address, size_t size, bool sendStop) {
     return 0;
   }
 #endif /* SOC_I2C_SUPPORT_SLAVE */
-  if (rxBuffer == NULL || txBuffer == NULL) {
-    log_e("NULL buffer pointer");
-    return 0;
-  }
   esp_err_t err = ESP_OK;
 #if !CONFIG_DISABLE_HAL_LOCKS
   TaskHandle_t task = xTaskGetCurrentTaskHandle();
@@ -498,6 +498,22 @@ size_t TwoWire::requestFrom(uint8_t address, size_t size, bool sendStop) {
     currentTaskHandle = task;
   }
 #endif
+  // check after the lock is acquired to avoid asynchronous buffer changes
+  if (rxBuffer == NULL || txBuffer == NULL) {
+    log_e("NULL buffer pointer");
+#if !CONFIG_DISABLE_HAL_LOCKS
+    currentTaskHandle = NULL;
+    //release lock
+    xSemaphoreGive(lock);
+#endif
+    return 0;
+  }
+  if (size > bufferSize) {
+    log_e("Requested %zu bytes but the buffer holds only %zu", size, bufferSize);
+    log_e("Set the buffer size with TwoWire::setBufferSize() before begin().");
+    log_e("Set the buffer size with Wire.setBufferSize() before begin().");
+    size = bufferSize;  // limit to the buffer size
+  }
   if (nonStop) {
     if (address != txAddress) {
       log_e("Unfinished Repeated Start transaction! Expected address do not match! %u != %u", address, txAddress);
@@ -592,14 +608,14 @@ void TwoWire::flush() {
   //i2cFlush(num); // cleanup
 }
 
-void TwoWire::onReceive(void (*function)(int)) {
+void TwoWire::onReceive(const std::function<void(int)> &function) {
 #if SOC_I2C_SUPPORT_SLAVE
   user_onReceive = function;
 #endif
 }
 
 // sets function called on slave read
-void TwoWire::onRequest(void (*function)(void)) {
+void TwoWire::onRequest(const std::function<void()> &function) {
 #if SOC_I2C_SUPPORT_SLAVE
   user_onRequest = function;
 #endif

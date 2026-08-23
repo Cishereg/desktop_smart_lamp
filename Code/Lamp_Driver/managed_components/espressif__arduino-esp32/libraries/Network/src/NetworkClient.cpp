@@ -23,11 +23,9 @@
 #include <lwip/netdb.h>
 #include <errno.h>
 
-// It is already defined in IDF as:
-//#define IN6_IS_ADDR_V4MAPPED(a)     ip6_addr_isipv4mappedipv6((ip6_addr_t*)(a))
-//#define ip6_addr_isipv4mappedipv6(ip6addr) (((ip6addr)->addr[0] == 0) && ((ip6addr)->addr[1] == 0) && (((ip6addr)->addr[2]) == PP_HTONL(0x0000FFFFUL)))
-// Keeping as a memory of the change.
-//#define _IN6_IS_ADDR_V4MAPPED(a) ((((__const uint32_t *)(a))[0] == 0) && (((__const uint32_t *)(a))[1] == 0) && (((__const uint32_t *)(a))[2] == htonl(0xffff)))
+#ifndef IN6_IS_ADDR_V4MAPPED
+#define IN6_IS_ADDR_V4MAPPED(a) ((((__const uint32_t *)(a))[0] == 0) && (((__const uint32_t *)(a))[1] == 0) && (((__const uint32_t *)(a))[2] == htonl(0xffff)))
+#endif
 
 #define WIFI_CLIENT_DEF_CONN_TIMEOUT_MS (3000)
 #define WIFI_CLIENT_MAX_WRITE_RETRY     (10)
@@ -51,13 +49,13 @@ private:
     if (_fd < 0) {
       return 0;
     }
-    int count;
+    int count = -1;
 #ifdef ESP_IDF_VERSION_MAJOR
     int res = lwip_ioctl(_fd, FIONREAD, &count);
 #else
     int res = lwip_ioctl_r(_fd, FIONREAD, &count);
 #endif
-    if (res < 0) {
+    if (res < 0 || count < 0) {
       _failed = true;
       return 0;
     }
@@ -382,7 +380,7 @@ int NetworkClient::read() {
 }
 
 void NetworkClient::flush() {
-  clear();
+  // NetworkClient has no TX buffer; clear() is the explicit RX discard API.
 }
 
 size_t NetworkClient::write(const uint8_t *buf, size_t size) {
@@ -465,6 +463,25 @@ size_t NetworkClient::write(Stream &stream) {
     toWrite = stream.readBytes(buf, toRead);
     written += write(buf, toWrite);
     available = stream.available();
+  }
+  free(buf);
+  return written;
+}
+
+size_t NetworkClient::write(Stream &stream, size_t length) {
+  uint8_t *buf = (uint8_t *)malloc(1360);
+  if (!buf) {
+    return 0;
+  }
+  size_t toRead = 0, toWrite = 0, written = 0;
+  while (length) {
+    toRead = (length > 1360) ? 1360 : length;
+    toWrite = stream.readBytes(buf, toRead);
+    if (!toWrite) {
+      break;
+    }
+    written += write(buf, toWrite);
+    length -= toWrite;
   }
   free(buf);
   return written;
@@ -558,10 +575,8 @@ uint8_t NetworkClient::connected() {
   if (_connected) {
     uint8_t dummy;
     int res = recv(fd(), &dummy, 1, MSG_DONTWAIT | MSG_PEEK);
-    // avoid unused var warning by gcc
-    (void)res;
-    // recv only sets errno if res is <= 0
-    if (res <= 0) {
+    // recv only sets errno when it returns -1
+    if (res < 0) {
       switch (errno) {
         case EWOULDBLOCK:
         case ENOENT:  //caused by vfs

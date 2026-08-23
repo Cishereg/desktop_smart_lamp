@@ -14,6 +14,11 @@ Author:
 Pranav Cherukupalli <cherukupallip@gmail.com>
 */
 
+#include <Arduino.h>
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+#include "hal/touch_sensor_legacy_types.h"
+#endif
+
 #if CONFIG_IDF_TARGET_ESP32
 #define THRESHOLD 40 /* Greater the value, more the sensitivity */
 #elif (CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3)
@@ -48,7 +53,7 @@ Method to print the touchpad by which ESP32
 has been awaken from sleep
 */
 void print_wakeup_touchpad() {
-  touchPin = esp_sleep_get_touchpad_wakeup_status();
+  touchPin = (touch_pad_t)esp_sleep_get_touchpad_wakeup_status();
 
 #if CONFIG_IDF_TARGET_ESP32
   switch (touchPin) {

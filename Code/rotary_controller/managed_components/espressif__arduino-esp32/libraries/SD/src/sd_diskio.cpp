@@ -15,6 +15,7 @@
 // Disable the automatic pin remapping of the API calls in this file
 #define ARDUINO_CORE_BUILD
 
+#include "Arduino.h"
 #include "sd_diskio.h"
 #include "esp_system.h"
 #include "esp32-hal-periman.h"
@@ -54,6 +55,10 @@ typedef enum {
   READ_OCR = 58,
   CRC_ON_OFF = 59
 } ardu_sdcard_command_t;
+
+// Align with ESP-IDF sdmmc SPI init (ACMD41 timeout must be >1s per SD spec)
+static constexpr uint32_t sd_go_idle_delay_ms = 20;
+static constexpr uint32_t sd_op_cond_timeout_ms = 3000;
 
 typedef struct {
   uint8_t ssPin;
@@ -462,24 +467,63 @@ private:
  * FATFS API
  * */
 
+/**
+ * @brief Initialize an SD card for use with FatFs
+ *
+ * This function implements the complete SD card initialization sequence according to
+ * the SD card specification. It performs card detection, type identification,
+ * and configuration for SPI mode operation.
+ *
+ * The initialization sequence follows the SD card protocol (SPI mode, aligned with IDF):
+ * 1. Power-up sequence with 74+ clock cycles
+ * 2. Two GO_IDLE_STATE attempts to enter SPI mode
+ * 3. CRC_ON_OFF to enable CRC checking (with retry)
+ * 4. SEND_IF_COND to identify SDHC/SDXC cards
+ * 5. APP_OP_COND / SEND_OP_COND (SPI args; timeout >1s)
+ * 6. Card type detection (SD/SDHC/MMC)
+ * 7. Final configuration and sector count retrieval
+ *
+ * @param pdrv Physical drive number (0-9)
+ * @return DSTATUS Status of the initialization (0 = success, STA_NOINIT = failed)
+ */
 DSTATUS ff_sd_initialize(uint8_t pdrv) {
   char token;
   unsigned int resp;
   unsigned int start;
+
+  // Get the card structure for the given drive number
   ardu_sdcard_t *card = s_cards[pdrv];
 
+  // If the card is already initialized, return its current status
   if (!(card->status & STA_NOINIT)) {
     return card->status;
   }
 
+  // Lock the SPI bus and set it to a low frequency (400kHz) for initialization
+  // Low frequency is required during initialization for reliable communication
   AcquireSPI card_locked(card, 400000);
 
+  // Step 1: Power-up sequence - Send at least 74 clock cycles with CS high and MOSI high
+  // This is required by the SD card specification to ensure proper card state reset
+  // We send 20 bytes (160 clock cycles) to exceed the minimum requirement
   digitalWrite(card->ssPin, HIGH);
   for (uint8_t i = 0; i < 20; i++) {
     card->spi->transfer(0XFF);
   }
 
-  // Fix mount issue - sdWait fail ignored before command GO_IDLE_STATE
+  // Step 2: Perform two GO_IDLE_STATE (CMD0) attempts in SPI mode.
+  // Per SD Simplified Spec (figure 4-1) / IDF: some cards enter SD mode on the
+  // first attempt, so the first response may fail; the second must succeed.
+  // (sdCommand may also retry internally on no-token/CRC errors.)
+  // Fix mount issue - sdWait fail ignored before each CMD0 attempt
+  digitalWrite(card->ssPin, LOW);
+  if (!sdWait(pdrv, 500)) {
+    log_w("sdWait fail ignored, card initialize continues");
+  }
+  (void)sdCommand(pdrv, GO_IDLE_STATE, 0, NULL);
+  sdDeselectCard(pdrv);
+  delay(sd_go_idle_delay_ms);
+
   digitalWrite(card->ssPin, LOW);
   if (!sdWait(pdrv, 500)) {
     log_w("sdWait fail ignored, card initialize continues");
@@ -490,68 +534,87 @@ DSTATUS ff_sd_initialize(uint8_t pdrv) {
     goto unknown_card;
   }
   sdDeselectCard(pdrv);
+  delay(sd_go_idle_delay_ms);
 
+  // Step 3: Configure CRC checking
+  // Enable CRC for data transfers in SPI mode (required for reliable communication).
+  // Some cards reject the first CRC_ON_OFF; retry once (same as IDF).
   token = sdTransaction(pdrv, CRC_ON_OFF, 1, NULL);
+  if (token != 1 && token != 0x5) {
+    delay(10);
+    token = sdTransaction(pdrv, CRC_ON_OFF, 1, NULL);
+  }
   if (token == 0x5) {
-    //old card maybe
+    // Old card that doesn't support CRC - disable CRC checking
     card->supports_crc = false;
   } else if (token != 1) {
     log_w("CRC_ON_OFF failed: %u", token);
     goto unknown_card;
   }
 
+  // Step 4: Card type detection and initialization
+  // Try to identify SDHC/SDXC cards using SEND_IF_COND command
   if (sdTransaction(pdrv, SEND_IF_COND, 0x1AA, &resp) == 1) {
+    // Card responded to SEND_IF_COND - likely SDHC/SDXC
     if ((resp & 0xFFF) != 0x1AA) {
-      log_w("SEND_IF_COND failed: %03X", resp & 0xFFF);
+      log_w("SEND_IF_COND failed: %03" PRIX32, (uint32_t)(resp & 0xFFF));
       goto unknown_card;
     }
 
+    // Read Operating Conditions Register to check card capabilities
     if (sdTransaction(pdrv, READ_OCR, 0, &resp) != 1 || !(resp & (1 << 20))) {
       log_w("READ_OCR failed: %X", resp);
       goto unknown_card;
     }
 
+    // Send APP_OP_COND to set operating conditions for SDHC/SDXC.
+    // In SPI mode only HCS (bit 30) is valid; voltage bits must be 0 (same as IDF).
+    // Timeout must be >1s per SD spec (IDF uses ~3s).
     start = millis();
     do {
-      token = sdTransaction(pdrv, APP_OP_COND, 0x40100000, NULL);
-    } while (token == 1 && (millis() - start) < 1000);
+      token = sdTransaction(pdrv, APP_OP_COND, 0x40000000, NULL);
+    } while (token == 1 && (millis() - start) < sd_op_cond_timeout_ms);
 
     if (token) {
       log_w("APP_OP_COND failed: %u", token);
       goto unknown_card;
     }
 
+    // Determine if it's SDHC (high capacity) or regular SD
     if (!sdTransaction(pdrv, READ_OCR, 0, &resp)) {
       if (resp & (1 << 30)) {
-        card->type = CARD_SDHC;
+        card->type = CARD_SDHC;  // High capacity card (SDHC/SDXC)
       } else {
-        card->type = CARD_SD;
+        card->type = CARD_SD;  // Standard capacity card
       }
     } else {
       log_w("READ_OCR failed: %X", resp);
       goto unknown_card;
     }
   } else {
+    // Card didn't respond to SEND_IF_COND - try SD or MMC initialization
     if (sdTransaction(pdrv, READ_OCR, 0, &resp) != 1 || !(resp & (1 << 20))) {
       log_w("READ_OCR failed: %X", resp);
       goto unknown_card;
     }
 
+    // Try SD card initialization first (SPI mode: ACMD41 arg must be 0)
     start = millis();
     do {
-      token = sdTransaction(pdrv, APP_OP_COND, 0x100000, NULL);
-    } while (token == 0x01 && (millis() - start) < 1000);
+      token = sdTransaction(pdrv, APP_OP_COND, 0, NULL);
+    } while (token == 0x01 && (millis() - start) < sd_op_cond_timeout_ms);
 
     if (!token) {
-      card->type = CARD_SD;
+      card->type = CARD_SD;  // Standard SD card
     } else {
+      // Try MMC card initialization (SPI mode: CMD1 arg must be 0)
       start = millis();
       do {
-        token = sdTransaction(pdrv, SEND_OP_COND, 0x100000, NULL);
-      } while (token != 0x00 && (millis() - start) < 1000);
+        token = sdTransaction(pdrv, SEND_OP_COND, 0, NULL);
+      } while (token != 0x00 && (millis() - start) < sd_op_cond_timeout_ms);
 
       if (token == 0x00) {
-        card->type = CARD_MMC;
+        card->type = CARD_MMC;  // MMC card
       } else {
         log_w("SEND_OP_COND failed: %u", token);
         goto unknown_card;
@@ -559,6 +622,7 @@ DSTATUS ff_sd_initialize(uint8_t pdrv) {
     }
   }
 
+  // Step 5: Clear card detection for SD cards (not needed for MMC)
   if (card->type != CARD_MMC) {
     if (sdTransaction(pdrv, APP_CLR_CARD_DETECT, 0, NULL)) {
       log_w("APP_CLR_CARD_DETECT failed");
@@ -566,6 +630,8 @@ DSTATUS ff_sd_initialize(uint8_t pdrv) {
     }
   }
 
+  // Step 6: Set block length for non-SDHC cards
+  // SDHC cards have fixed 512-byte blocks, others need explicit block length setting
   if (card->type != CARD_SDHC) {
     if (sdTransaction(pdrv, SET_BLOCKLEN, 512, NULL) != 0x00) {
       log_w("SET_BLOCKLEN failed");
@@ -573,16 +639,20 @@ DSTATUS ff_sd_initialize(uint8_t pdrv) {
     }
   }
 
+  // Step 7: Get card capacity and finalize initialization
   card->sectors = sdGetSectorsCount(pdrv);
 
+  // Limit frequency to 25MHz for compatibility (SD spec maximum for non-UHS cards)
   if (card->frequency > 25000000) {
     card->frequency = 25000000;
   }
 
+  // Mark card as initialized
   card->status &= ~STA_NOINIT;
   return card->status;
 
 unknown_card:
+  // Mark card as unknown type if initialization failed
   card->type = CARD_UNKNOWN;
   return card->status;
 }
@@ -747,7 +817,14 @@ bool sdcard_mount(uint8_t pdrv, const char *path, uint8_t max_files, bool format
 
   FATFS *fs;
   char drv[3] = {(char)('0' + pdrv), ':', 0};
+
+#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)
   esp_err_t err = esp_vfs_fat_register(path, drv, max_files, &fs);
+#else
+  esp_vfs_fat_conf_t conf = {.base_path = path, .fat_drive = drv, .max_files = max_files};
+  esp_err_t err = esp_vfs_fat_register(&conf, &fs);
+#endif
+
   if (err == ESP_ERR_INVALID_STATE) {
     log_e("esp_vfs_fat_register failed 0x(%x): SD is registered.", err);
     return false;

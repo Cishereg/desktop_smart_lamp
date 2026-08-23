@@ -1,11 +1,12 @@
 /*
- * SPDX-FileCopyrightText: 2021-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #pragma once
 
+#include "sdkconfig.h"
 #include "esp_modem_config.h"
 #include "esp_netif.h"
 
@@ -19,11 +20,39 @@ extern "C" {
 
 typedef struct esp_modem_dce_wrap esp_modem_dce_t;
 
+/**
+ * @brief PDP context for AT+CGDCONT / network attach
+ *
+ * @note protocol_type: "IP" (IPv4), "IPV6", or "IPV4V6" (dual stack).
+ *       context_id: typically 1; some carriers (e.g. Verizon) use 3.
+ *       Zero context_id / NULL protocol_type keep defaults (1 / "IP"),
+ *       matching esp_modem_dce_config.
+ */
 typedef struct esp_modem_PdpContext_t {
-    size_t context_id;
-    const char *protocol_type;
-    const char *apn;
+    size_t context_id;          /*!< PDP context id (CID); 0 keeps default 1 */
+    const char *protocol_type;  /*!< "IP", "IPV6", or "IPV4V6"; NULL keeps default "IP" */
+    const char *apn;            /*!< Access Point Name */
 } esp_modem_PdpContext_t;
+
+/**
+ * @brief Minimum byte size of caller-allocated buffers for C-API string output parameters.
+ *
+ * Buffers passed to esp_modem_get_imsi(), esp_modem_get_imei(),
+ * esp_modem_get_operator_name(), esp_modem_get_module_name(), esp_modem_at(), and
+ * esp_modem_at_raw() must be at least this many bytes (including space for a NUL terminator).
+ */
+#define ESP_MODEM_C_API_STR_BUF_SIZE CONFIG_ESP_MODEM_C_API_STR_MAX
+
+/**
+ * @brief SIM PIN status reported by AT+CPIN?
+ */
+typedef enum esp_modem_sim_pin_state {
+    ESP_MODEM_SIM_PIN_STATE_UNKNOWN = 0,
+    ESP_MODEM_SIM_PIN_STATE_READY,
+    ESP_MODEM_SIM_PIN_STATE_NEED_PIN,
+    ESP_MODEM_SIM_PIN_STATE_NEED_PUK,
+    ESP_MODEM_SIM_PIN_STATE_OTHER,
+} esp_modem_sim_pin_state_t;
 
 /**
  * @defgroup ESP_MODEM_C_API ESP_MODEM C API
@@ -140,11 +169,13 @@ esp_err_t esp_modem_set_mode(esp_modem_dce_t *dce, esp_modem_dce_mode_t mode);
 esp_err_t esp_modem_command(esp_modem_dce_t *dce, const char *command, esp_err_t(*got_line_cb)(uint8_t *data, size_t len), uint32_t timeout_ms);
 
 /**
- * @brief Sets the APN and configures it into the modem's PDP context
+ * @brief Sets the APN on the stored PDP context (keeps protocol type and CID)
  *
  * @param dce Modem DCE handle
  * @param apn Access Point Name
  * @return ESP_OK on success
+ *
+ * @note To change protocol type or CID as well, use esp_modem_set_pdp_context().
  */
 esp_err_t esp_modem_set_apn(esp_modem_dce_t *dce, const char *apn);
 

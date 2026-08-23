@@ -115,6 +115,10 @@ public:
   const String AuthTypeDigest = F("Digest");
   const String AuthTypeBasic = F("Basic");
 
+  void chunkResponseBegin(const char *contentType = "text/plain");
+  void chunkWrite(const char *data, size_t length);
+  void chunkResponseEnd();
+
   /* Callbackhandler for authentication. The extra parameters depend on the
    * HTTPAuthMethod mode:
    *
@@ -212,6 +216,7 @@ public:
   void send(int code, char *content_type, const String &content);
   void send(int code, const String &content_type, const String &content);
   void send(int code, const char *content_type, const char *content);
+  void send(int code, const char *content_type, Stream &stream, size_t content_length = 0);
 
   void send_P(int code, PGM_P content_type, PGM_P content);
   void send_P(int code, PGM_P content_type, PGM_P content, size_t contentLength);
@@ -240,6 +245,10 @@ public:
   ETagFunction _eTagFunction = nullptr;
 
   static String responseCodeToString(int code);
+
+private:
+  bool _chunkedResponseActive = false;
+  NetworkClient _chunkedClient;  // Store by value, no dangling pointer
 
 protected:
   virtual size_t _currentClientWrite(const char *b, size_t l) {
