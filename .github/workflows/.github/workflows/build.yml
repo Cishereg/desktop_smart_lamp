@@ -1,0 +1,39 @@
+name: Build Smart Lamp Firmware
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:release-v5.5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build rotary_controller
+        shell: bash
+        run: |
+          source /opt/esp/idf/export.sh
+          cd Code/rotary_controller
+          idf.py set-target esp32c2
+          idf.py build
+          idf.py merge-bin -o rotary_controller_full.bin
+
+      - name: Build Lamp_Driver
+        shell: bash
+        run: |
+          source /opt/esp/idf/export.sh
+          cd Code/Lamp_Driver
+          idf.py set-target esp32c2
+          idf.py build
+          idf.py merge-bin -o Lamp_Driver_full.bin
+
+      - name: Upload merged binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: smart-lamp-firmware-bin
+          path: |
+            Code/rotary_controller/build/rotary_controller_full.bin
+            Code/Lamp_Driver/build/Lamp_Driver_full.bin
