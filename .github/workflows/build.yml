@@ -11,12 +11,23 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Build rotary_controller
         shell: bash
         run: |
           source /opt/esp/idf/export.sh
           cd Code/rotary_controller
+          if [ ! -d components/Button2/src ]; then
+            rm -rf components/Button2
+            git clone --depth 1 https://github.com/LennartHennigs/Button2.git components/Button2
+          fi
+          ROT_DIR=$(grep -oE '\.\./[^/]+/src' components/rotary_encoder_idf/CMakeLists.txt | head -n1 | sed 's|\.\./||;s|/src||')
+          if [ -n "$ROT_DIR" ] && [ ! -d "components/$ROT_DIR/src" ]; then
+            rm -rf "components/$ROT_DIR"
+            git clone --depth 1 https://github.com/igorantolic/ai-esp32-rotary-encoder.git "components/$ROT_DIR"
+          fi
           cat << 'EOF' > sdkconfig.defaults
           CONFIG_FREERTOS_HZ=1000
           CONFIG_AUTOSTART_ARDUINO=y
