@@ -140,7 +140,9 @@ void loop() {
     }
 
     if (event != ENCODER_EVENT_NONE) {
-        if (memcmp(&g_current_lamp_state, &g_new_lamp_state, sizeof(lamp_state_t)) != 0) {
+        // 短按强制发送开灯指令（即使本地记录为已开灯），避免台灯断电重启后状态不同步
+        bool force_send = (event == ENCODER_EVENT_BTN_CLICK);
+        if (force_send || memcmp(&g_current_lamp_state, &g_new_lamp_state, sizeof(lamp_state_t)) != 0) {
             g_state_changed = true;
             g_nvs_dirty = true;
 
@@ -157,7 +159,7 @@ void loop() {
     if (g_state_changed && espnow_ctrl_is_paired()) {
         command_type_t cmd;
 
-        if (!g_current_lamp_state.is_on && g_new_lamp_state.is_on) {
+        if (event == ENCODER_EVENT_BTN_CLICK || (!g_current_lamp_state.is_on && g_new_lamp_state.is_on)) {
             cmd = CMD_POWER_ON;
         } else if (g_current_lamp_state.is_on && !g_new_lamp_state.is_on) {
             cmd = CMD_POWER_OFF;
