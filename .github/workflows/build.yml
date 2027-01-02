@@ -11,6 +11,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Build rotary_controller
         shell: bash
         run: |
@@ -26,6 +27,7 @@ jobs:
             git clone --depth 1 https://github.com/igorantolic/ai-esp32-rotary-encoder.git "components/$ROT_DIR"
           fi
           cat << 'EOF' > sdkconfig.defaults
+          CONFIG_XTAL_FREQ_26=y
           CONFIG_FREERTOS_HZ=1000
           CONFIG_AUTOSTART_ARDUINO=y
           CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
@@ -44,6 +46,7 @@ jobs:
           source /opt/esp/idf/export.sh
           cd Code/Lamp_Driver
           cat << 'EOF' > sdkconfig.defaults
+          CONFIG_XTAL_FREQ_26=y
           CONFIG_FREERTOS_HZ=1000
           CONFIG_AUTOSTART_ARDUINO=y
           CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
@@ -63,4 +66,5 @@ jobs:
           path: |
             Code/rotary_controller/build/rotary_controller_full.bin
             Code/Lamp_Driver/build/Lamp_Driver_full.bin
+
 
