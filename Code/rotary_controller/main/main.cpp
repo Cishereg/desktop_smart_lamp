@@ -19,29 +19,23 @@
 static lamp_state_t g_current_lamp_state = {0};
 static lamp_state_t g_new_lamp_state = {0};
 static bool g_state_changed = false;
+static bool g_nvs_dirty = false;  // 仅在休眠前保存一次NVS，减少Flash擦写与耗电
 
 // ==================== 启动初始化 ====================
 
-/**
- * @brief 初始化所有模块
- */
 bool initialize_system(void) {
-    // 初始化电源管理（检测唤醒原因）
     if (!power_mgmt_init()) {
         LOG_E("Power management init failed");
         return false;
     }
 
-    // 打印启动信息
     power_mgmt_print_startup_info();
 
-    // 初始化编码器
     if (!encoder_init()) {
         LOG_E("Encoder init failed");
         return false;
     }
 
-    // 初始化ESP-NOW
     if (!espnow_ctrl_init()) {
         LOG_E("ESP-NOW init failed");
         return false;
@@ -50,14 +44,8 @@ bool initialize_system(void) {
     return true;
 }
 
-/**
- * @brief 恢复上次状态和配对信息（从NVS）
- * ESP32-C2无RTC内存，所有状态从NVS恢复
- */
 void restore_state(void) {
-    // 恢复灯光状态
     if (!power_mgmt_load_lamp_state(&g_current_lamp_state)) {
-        // NVS中没有，使用默认值
         LOG_I("Using default lamp state");
         lamp_state_init_default(&g_current_lamp_state);
     }
@@ -67,15 +55,10 @@ void restore_state(void) {
           g_current_lamp_state.brightness,
           g_current_lamp_state.temperature);
 
-    // 同步新状态与当前状态
     memcpy(&g_new_lamp_state, &g_current_lamp_state, sizeof(lamp_state_t));
 }
 
-/**
- * @brief 启动配对流程
- */
 void start_pairing(void) {
-    // 如果还未配对，启动自动配对
     if (!espnow_ctrl_is_paired()) {
         LOG_I("Not paired, starting auto pairing...");
         espnow_ctrl_auto_pair();
@@ -89,31 +72,24 @@ void start_pairing(void) {
 void setup() {
 
 #if CONFIG_LOG_LEVEL_DEBUG
-    // 初始化串口
     Serial.begin(CONFIG_SERIAL_BAUD_RATE);
-    delay(100);  // 增加延迟确保串口稳定
+    delay(100);
 #endif
 
     LOG_I("======================================");
     LOG_I("  Smart Lamp Controller Starting");
     LOG_I("======================================");
 
-    // 初始化所有模块
     if (!initialize_system()) {
         LOG_E("System initialization failed!");
-        // 进入深度睡眠避免空转
         delay(1000);
-        esp_deep_sleep_start();
+        power_mgmt_enter_deep_sleep();
         return;
     }
 
-    // 恢复上次状态
     restore_state();
-
-    // 启动配对
     start_pairing();
 
-    // 等待配对完成（最多10秒）
     LOG_I("Waiting for pairing to complete...");
     uint32_t pairing_start = millis();
     while (!espnow_ctrl_is_paired() && (millis() - pairing_start < 10000)) {
@@ -127,7 +103,6 @@ void setup() {
         LOG_W("Pairing timeout, will retry in loop");
     }
 
-    // 配置状态指示LED（可选）
     pinMode(CONFIG_LED_INDICATOR_PIN, OUTPUT);
     digitalWrite(CONFIG_LED_INDICATOR_PIN, LOW);
 
@@ -165,20 +140,16 @@ void loop() {
     }
 
     if (event != ENCODER_EVENT_NONE) {
-        // 检查状态是否变化
         if (memcmp(&g_current_lamp_state, &g_new_lamp_state, sizeof(lamp_state_t)) != 0) {
             g_state_changed = true;
+            g_nvs_dirty = true;
 
             LOG_I("State changed: on=%d, brightness=%u, temp=%.2f",
                   g_new_lamp_state.is_on,
                   g_new_lamp_state.brightness,
                   g_new_lamp_state.temperature);
 
-            // 更新电源管理活动时间
             power_mgmt_update_activity();
-
-            // 保存到NVS（ESP32-C2无RTC内存，立即持久化）
-            power_mgmt_save_lamp_state(&g_new_lamp_state);
         }
     }
 
@@ -187,19 +158,15 @@ void loop() {
         command_type_t cmd;
 
         if (!g_current_lamp_state.is_on && g_new_lamp_state.is_on) {
-            // 关 -> 开
             cmd = CMD_POWER_ON;
         } else if (g_current_lamp_state.is_on && !g_new_lamp_state.is_on) {
-            // 开 -> 关
             cmd = CMD_POWER_OFF;
         } else {
-            // 调节亮度或色温
             cmd = CMD_SET_LAMP_STATE;
         }
 
         if (espnow_ctrl_send_command(cmd, &g_new_lamp_state)) {
             LOG_D("Command sent successfully");
-            // 更新当前状态
             memcpy(&g_current_lamp_state, &g_new_lamp_state, sizeof(lamp_state_t));
         } else {
             LOG_W("Failed to send command");
@@ -208,29 +175,35 @@ void loop() {
         g_state_changed = false;
     }
 
-    // 状态指示LED闪烁（已配对时常亮，未配对时闪烁）
+    // 状态指示LED（已配对时常亮，未配对时闪烁）
     if (espnow_ctrl_is_paired()) {
         digitalWrite(CONFIG_LED_INDICATOR_PIN, HIGH);
     } else {
-        // 每500ms闪烁
         digitalWrite(CONFIG_LED_INDICATOR_PIN, (millis() / 500) % 2);
     }
 
-    // 定期检查是否应该进入睡眠（每500ms检查一次）
+    // 定期检查是否应该进入睡眠
     if (current_time - last_sleep_check >= CONFIG_SLEEP_CHECK_INTERVAL_MS) {
         last_sleep_check = current_time;
 
         uint32_t last_activity = encoder_get_last_activity_time();
+        bool paired_idle = espnow_ctrl_is_paired() && power_mgmt_should_sleep(last_activity);
+        bool unpaired_timeout = !espnow_ctrl_is_paired() &&
+            (espnow_ctrl_get_pairing_state() == PAIRING_STATE_TIMEOUT ||
+             (current_time - last_activity >= CONFIG_UNPAIRED_SLEEP_TIMEOUT_MS));
 
-        if (power_mgmt_should_sleep(last_activity) && espnow_ctrl_is_paired()) {
-            LOG_I("Idle timeout, entering sleep...");
+        if (paired_idle || unpaired_timeout) {
+            LOG_I("Idle/unpaired timeout, entering deep sleep...");
 
-            // ESP32-C2: 状态已在运行时保存到NVS
+            if (g_nvs_dirty) {
+                power_mgmt_save_lamp_state(&g_current_lamp_state);
+                g_nvs_dirty = false;
+            }
+
             power_mgmt_enter_deep_sleep();
             // 注：Deep Sleep不会返回，系统将重启
         }
     }
 
-    // 短延迟避免忙等待
     delay(10);
 }

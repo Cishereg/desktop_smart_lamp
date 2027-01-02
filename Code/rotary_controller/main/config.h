@@ -51,11 +51,12 @@
 #define CONFIG_PAIRING_BROADCAST_MAC   {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
 
 // ==================== 电源管理参数 ====================
-#define CONFIG_SLEEP_TIMEOUT_MS        10000  // 无操作后进入睡眠时间（5秒）
-#define CONFIG_SLEEP_CHECK_INTERVAL_MS 1000   // 睡眠检查间隔
+#define CONFIG_SLEEP_TIMEOUT_MS          5000   // 已配对状态下无操作进入深度睡眠时间（5秒）
+#define CONFIG_UNPAIRED_SLEEP_TIMEOUT_MS 30000  // 未配对状态下超时强制进入深度睡眠时间（30秒）
+#define CONFIG_SLEEP_CHECK_INTERVAL_MS   1000   // 睡眠检查间隔
 
 // ==================== GPIO唤醒配置 ====================
-// 编码器A/B相或按键任意一个下降沿唤醒
+// 编码器A/B相或按键任意一个电平变化唤醒（实际唤醒极性在进睡眠前动态采样确定）
 #define CONFIG_WAKEUP_GPIO_MASK  ((1ULL << CONFIG_ENCODER_PIN_A) | \
                                   (1ULL << CONFIG_ENCODER_PIN_B) | \
                                   (1ULL << CONFIG_ENCODER_PIN_BTN))
