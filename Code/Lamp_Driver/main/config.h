@@ -1,8 +1,6 @@
 /**
  * @file config.h
  * @brief 驱动器配置定义
- *
- * 集中管理所有配置参数，便于维护和调整
  */
 
 #pragma once
@@ -21,7 +19,14 @@
 
 // ==================== LED淡入淡出参数 ====================
 #define CONFIG_LED_STEP_FADE_TIME_MS   10     // 每步淡入淡出时间
-#define CONFIG_LED_POWER_FADE_TIME_MS  2000  // 开关灯淡入淡出时间
+#define CONFIG_LED_POWER_FADE_TIME_MS  2000   // 开关灯淡入淡出时间
+
+// ==================== 久坐提醒呼吸参数 ====================
+#define CONFIG_SEDENTARY_TIMEOUT_MS    (45UL * 60UL * 1000UL) // 连续开灯45分钟触发（调试可临时改为 10000UL）
+#define CONFIG_BREATH_PERIOD_MS        4000   // 单次呼吸周期（4秒）
+#define CONFIG_BREATH_CYCLES           3      // 每次提醒呼吸3轮后恢复原亮度
+#define CONFIG_BREATH_MIN_RATIO        0.30f  // 呼吸最低亮度比例（相对当前亮度）
+#define CONFIG_BREATH_UPDATE_MS        20     // 呼吸PWM刷新间隔（20ms / 50Hz）
 
 // ==================== 色温范围 ====================
 #define CONFIG_COLOR_TEMP_MAX          5000  // 最大色温 (K)

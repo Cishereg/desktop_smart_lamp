@@ -4,7 +4,7 @@
  *
  * 系统架构：
  * - ESP-NOW通信：接收控制器命令
- * - LED控制：执行淡入淡出和状态管理
+ * - LED控制：执行淡入淡出、久坐呼吸提醒和状态管理
  */
 
 #include "Arduino.h"
@@ -15,19 +15,14 @@
 #include <WiFi.h>
 #include <Preferences.h>
 
-// ==================== 启动初始化 ====================
+extern void led_ctrl_loop(void);
 
-/**
- * @brief 初始化所有模块
- */
 bool initialize_system(void) {
-    // 初始化LED控制器
     if (!led_ctrl_init()) {
         LOG_E("LED controller init failed");
         return false;
     }
 
-    // 初始化ESP-NOW
     if (!espnow_driver_init()) {
         LOG_E("ESP-NOW driver init failed");
         return false;
@@ -36,27 +31,22 @@ bool initialize_system(void) {
     return true;
 }
 
-// ==================== Arduino Setup ====================
-
 void setup() {
 #if CONFIG_LOG_LEVEL_DEBUG
-    // 初始化串口
     Serial.begin(CONFIG_SERIAL_BAUD_RATE);
-    delay(500);  // 增加延迟确保串口稳定
+    delay(500);
 #endif
     LOG_I("======================================");
     LOG_I("    Smart Lamp Driver Starting");
     LOG_I("======================================");
 
-    // 初始化所有模块
     if (!initialize_system()) {
         LOG_E("System initialization failed!");
         while (1) {
-            delay(1000);  // 停止运行
+            delay(1000);
         }
     }
 
-    // 打印驱动器信息
     LOG_I("Driver MAC: %s", WiFi.macAddress().c_str());
     LOG_I("WiFi Channel: %ld", WiFi.channel());
     LOG_I("Free heap: %lu bytes", (unsigned long)ESP.getFreeHeap());
@@ -65,12 +55,8 @@ void setup() {
     LOG_I("======================================");
 }
 
-// ==================== Arduino Loop ====================
-
 void loop() {
-    // 驱动器主要由中断驱动（ESP-NOW接收回调）
-    // loop中无需做特别处理，仅保持运行
-
-    // 短延迟避免忙等待
+    // 处理45分钟久坐呼吸提醒状态机
+    led_ctrl_loop();
     delay(10);
 }
