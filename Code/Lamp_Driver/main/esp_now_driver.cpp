@@ -1,6 +1,6 @@
 /**
  * @file esp_now_driver.cpp
- * @brief 驱动器ESP-NOW通信模块实现（新增断电重启自动重认控制器，防止失联）
+ * @brief 驱动器ESP-NOW通信模块实现（断电重启自动重认控制器 + 修复ESP32-C2格式警告编译错误）
  */
 
 #include "esp_now_driver.h"
@@ -19,9 +19,9 @@ typedef struct {
     bool is_active;
 } controller_info_t;
 
-static controller_info_t g_controllers[MAX_CONTROLLERS] = {0};
+static controller_info_t g_controllers[MAX_CONTROLLERS] = {};
 static uint8_t g_controller_count = 0;
-static esp_now_peer_info_t g_peer_info = {0};
+static esp_now_peer_info_t g_peer_info = {};
 
 static void print_mac(const uint8_t *mac) {
     Serial.printf("%02X:%02X:%02X:%02X:%02X:%02X",
@@ -63,7 +63,7 @@ void espnow_driver_on_data_recv(const esp_now_recv_info_t *recv_info, const uint
     uint8_t msg_type = data[0];
 
     if (msg_type == MSG_TYPE_PAIRING) {
-        if (len < sizeof(pairing_message_t)) {
+        if (len < (int)sizeof(pairing_message_t)) {
             LOG_W("Invalid pairing message size: %d", len);
             return;
         }
@@ -73,7 +73,7 @@ void espnow_driver_on_data_recv(const esp_now_recv_info_t *recv_info, const uint
             LOG_I("=== Pairing Request Received ===");
             LOG_I("Controller MAC (from message body): ");
             print_mac(pairing_msg->mac_addr);
-            Serial.printf("\nController Channel: %d\n", pairing_msg->channel);
+            Serial.printf("\nController Channel: %d\n", (int)pairing_msg->channel);
 
             if (espnow_driver_add_controller(pairing_msg->mac_addr, pairing_msg->channel)) {
                 LOG_I("Controller added successfully, sending response...");
@@ -86,11 +86,11 @@ void espnow_driver_on_data_recv(const esp_now_recv_info_t *recv_info, const uint
                 LOG_E("Failed to add controller");
             }
         } else {
-            LOG_W("Pairing request from unknown device type: %d", pairing_msg->device_id);
+            LOG_W("Pairing request from unknown device type: %d", (int)pairing_msg->device_id);
         }
     }
     else if (msg_type == MSG_TYPE_DATA) {
-        if (len < sizeof(data_message_t)) {
+        if (len < (int)sizeof(data_message_t)) {
             LOG_W("Invalid data message size: %d", len);
             return;
         }
@@ -101,11 +101,11 @@ void espnow_driver_on_data_recv(const esp_now_recv_info_t *recv_info, const uint
         if (find_controller_index(data_msg->sender_mac) < 0 &&
             data_msg->device_id == DEVICE_ID_CONTROLLER) {
             LOG_I("Auto re-registering controller after driver reboot");
-            espnow_driver_add_controller(data_msg->sender_mac, WiFi.channel());
+            espnow_driver_add_controller(data_msg->sender_mac, (uint8_t)WiFi.channel());
         }
 
         if (find_controller_index(data_msg->sender_mac) >= 0) {
-            LOG_D("Command received: %d, seq: %d", data_msg->command, data_msg->seq_num);
+            LOG_D("Command received: %d, seq: %d", (int)data_msg->command, (int)data_msg->seq_num);
             espnow_driver_handle_command(
                 (command_type_t)data_msg->command,
                 &data_msg->lamp_state,
@@ -127,7 +127,7 @@ bool espnow_driver_init(void) {
     WiFi.STA.begin();
 
     LOG_I("Driver MAC: %s", WiFi.macAddress().c_str());
-    LOG_I("WiFi channel: %d", WiFi.channel());
+    LOG_I("WiFi channel: %ld", (long)WiFi.channel());
 
     if (esp_now_init() != ESP_OK) {
         LOG_E("ESP-NOW init failed");
@@ -171,7 +171,7 @@ bool espnow_driver_add_controller(const uint8_t *controller_mac, uint8_t channel
 
     esp_err_t result = esp_now_add_peer(&g_peer_info);
     if (result != ESP_OK) {
-        LOG_E("Failed to add peer: 0x%x", result);
+        LOG_E("Failed to add peer: 0x%x", (unsigned int)result);
         return false;
     }
 
@@ -180,18 +180,19 @@ bool espnow_driver_add_controller(const uint8_t *controller_mac, uint8_t channel
     g_controllers[index].is_active = true;
     g_controller_count++;
 
-    LOG_I("Controller added successfully [%d/%d]", g_controller_count, MAX_CONTROLLERS);
+    LOG_I("Controller added successfully [%d/%d]", (int)g_controller_count, MAX_CONTROLLERS);
     return true;
 }
 
 bool espnow_driver_send_pairing_response(const uint8_t *controller_mac, uint8_t controller_channel) {
     if (controller_mac == NULL) return false;
 
-    pairing_message_t pairing_msg = {0};
+    pairing_message_t pairing_msg;
+    memset(&pairing_msg, 0, sizeof(pairing_msg));
     pairing_msg.msg_type = MSG_TYPE_PAIRING;
     pairing_msg.device_id = DEVICE_ID_DRIVER;
     WiFi.macAddress(pairing_msg.mac_addr);
-    pairing_msg.channel = WiFi.channel();
+    pairing_msg.channel = (uint8_t)WiFi.channel();
     pairing_msg.timestamp = millis();
 
     bool send_success = false;
@@ -201,7 +202,7 @@ bool espnow_driver_send_pairing_response(const uint8_t *controller_mac, uint8_t 
             send_success = true;
             break;
         }
-        LOG_W("Pairing response send failed (attempt %d/3): 0x%x", i + 1, result);
+        LOG_W("Pairing response send failed (attempt %d/3): 0x%x", i + 1, (unsigned int)result);
         delay(100);
     }
 
@@ -215,7 +216,8 @@ bool espnow_driver_send_pairing_response(const uint8_t *controller_mac, uint8_t 
 bool espnow_driver_send_state_response(const uint8_t *controller_mac, const lamp_state_t *state) {
     if (controller_mac == NULL || state == NULL) return false;
 
-    data_message_t data_msg = {0};
+    data_message_t data_msg;
+    memset(&data_msg, 0, sizeof(data_msg));
     data_msg.msg_type = MSG_TYPE_DATA;
     data_msg.device_id = DEVICE_ID_DRIVER;
     data_msg.command = CMD_STATE_RESPONSE;
@@ -224,7 +226,7 @@ bool espnow_driver_send_state_response(const uint8_t *controller_mac, const lamp
 
     esp_err_t result = esp_now_send(controller_mac, (uint8_t *)&data_msg, sizeof(data_msg));
     if (result != ESP_OK) {
-        LOG_E("Failed to send state response: 0x%x", result);
+        LOG_E("Failed to send state response: 0x%x", (unsigned int)result);
         return false;
     }
     return true;
@@ -251,12 +253,12 @@ void espnow_driver_handle_command(command_type_t cmd, const lamp_state_t *state,
 
         case CMD_SET_LAMP_STATE:
             LOG_I("Command: SET STATE (brightness=%u, temp=%.2f)",
-                  state->brightness, state->temperature);
+                  (unsigned int)state->brightness, (double)state->temperature);
             led_ctrl_set_state(state);
             break;
 
         default:
-            LOG_W("Unknown command: %d", cmd);
+            LOG_W("Unknown command: %d", (int)cmd);
             return;
     }
 

@@ -88,8 +88,8 @@ bool led_ctrl_set_state(const lamp_state_t *target_state) {
     uint32_t fade_time_ch1 = abs((int)target_state->duty_ch1 - (int)start_ch1) * CONFIG_LED_STEP_FADE_TIME_MS;
 
     LOG_D("LED fade: CH0 %d->%d (%lums), CH1 %d->%d (%lums)",
-          start_ch0, target_state->duty_ch0, fade_time_ch0,
-          start_ch1, target_state->duty_ch1, fade_time_ch1);
+          start_ch0, target_state->duty_ch0, (unsigned long)fade_time_ch0,
+          start_ch1, target_state->duty_ch1, (unsigned long)fade_time_ch1);
 
     ledcFade(CONFIG_LED_CH0_PIN, start_ch0, target_state->duty_ch0, fade_time_ch0);
     ledcFade(CONFIG_LED_CH1_PIN, start_ch1, target_state->duty_ch1, fade_time_ch1);
