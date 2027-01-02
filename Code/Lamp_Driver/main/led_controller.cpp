@@ -1,6 +1,6 @@
 /**
  * @file led_controller.cpp
- * @brief LED控制模块实现（新增45分钟久坐呼吸提醒）
+ * @brief LED控制模块实现（45分钟久坐呼吸提醒 + 已开灯时重复收到开灯命令不闪烁）
  */
 
 #include "led_controller.h"
@@ -28,13 +28,11 @@ static uint16_t g_last_breath_ch1 = 0;
 bool led_ctrl_init(void) {
     LOG_I("Initializing LED controller...");
 
-    // 设置LEDC时钟源为XTAL（更稳定）
     if (!ledcSetClockSource(LEDC_USE_XTAL_CLK)) {
         LOG_E("Failed to set LEDC clock source");
         return false;
     }
 
-    // 配置两个PWM通道
     if (!ledcAttach(CONFIG_LED_CH0_PIN, CONFIG_PWM_FREQUENCY, CONFIG_PWM_RESOLUTION)) {
         LOG_E("Failed to attach LED CH0");
         return false;
@@ -46,18 +44,15 @@ bool led_ctrl_init(void) {
         return false;
     }
 
-    // 初始化为关灯状态
     ledcWrite(CONFIG_LED_CH0_PIN, 0);
     ledcWrite(CONFIG_LED_CH1_PIN, 0);
 
-    // 初始化当前状态
     g_current_state.is_on = false;
     g_current_state.brightness = 255;
     g_current_state.temperature = 0.5f;
     g_current_state.duty_ch0 = 0;
     g_current_state.duty_ch1 = 0;
 
-    // 初始化上次状态为默认值
     g_last_state.is_on = false;
     g_last_state.brightness = 255;
     g_last_state.temperature = 0.5f;
@@ -82,7 +77,6 @@ bool led_ctrl_set_state(const lamp_state_t *target_state) {
     uint16_t start_ch0 = g_current_state.duty_ch0;
     uint16_t start_ch1 = g_current_state.duty_ch1;
 
-    // 呼吸期间用户操作旋钮：立即打断呼吸，从当前实际呼吸亮度平滑过渡并重置计时
     if (g_is_breathing) {
         g_is_breathing = false;
         g_sedentary_start_ms = millis();
@@ -100,7 +94,11 @@ bool led_ctrl_set_state(const lamp_state_t *target_state) {
     ledcFade(CONFIG_LED_CH0_PIN, start_ch0, target_state->duty_ch0, fade_time_ch0);
     ledcFade(CONFIG_LED_CH1_PIN, start_ch1, target_state->duty_ch1, fade_time_ch1);
 
+    bool was_off = !g_current_state.is_on;
     memcpy(&g_current_state, target_state, sizeof(lamp_state_t));
+    if (was_off && g_current_state.is_on) {
+        g_sedentary_start_ms = millis();
+    }
 
     LOG_I("LED state set: on=%d, brightness=%u, temp=%.2f",
           g_current_state.is_on,
@@ -124,6 +122,11 @@ bool led_ctrl_power_on(const lamp_state_t *target_state) {
 
     on_state.is_on = true;
     lamp_calculate_duty(&on_state);
+
+    // 若台灯本身已经亮着，平滑过渡到目标亮度即可，避免从0重渐亮引起闪烁
+    if (g_current_state.is_on) {
+        return led_ctrl_set_state(&on_state);
+    }
 
     LOG_I("Power ON: brightness=%u, temp=%.2f", on_state.brightness, on_state.temperature);
 
@@ -227,7 +230,6 @@ void led_ctrl_loop(void) {
     uint32_t total_duration = (uint32_t)CONFIG_BREATH_PERIOD_MS * CONFIG_BREATH_CYCLES;
 
     if (elapsed >= total_duration) {
-        // 呼吸结束：恢复原亮度并开始下一轮45分钟计时
         if (g_is_breathing && g_current_state.is_on) {
             ledcWrite(CONFIG_LED_CH0_PIN, g_current_state.duty_ch0);
             ledcWrite(CONFIG_LED_CH1_PIN, g_current_state.duty_ch1);
